@@ -16,6 +16,7 @@ import QuestionsScreen from "../screens/QuestionsScreen";
 import { createStackNavigator } from "@react-navigation/stack";
 import BackButton from "../components/BackButton";
 import { nextDesktopShell } from "../components/utils/shellBreakpoints";
+import { WEB_BOUNDED_CARD_STYLE } from "../components/utils/layout";
 import { shouldShowShellBack } from "../components/utils/navigationBack";
 import ReportScreen from "../screens/ReportScreen";
 import InterestScreen from "../screens/InterestScreen";
@@ -34,6 +35,7 @@ import { clearCachedSubscriptionStatus } from "../components/utils/purchase";
 import { useTranslation } from "react-i18next";
 import { flipIcon, startEnd, switchLanguage, useDirection } from "../components/utils/rtl";
 import { isMacCatalyst } from "../components/utils/platform";
+import { SELECTABLE_LANGUAGES } from "../components/utils/languages";
 
 export type DrawerParamList = {
   Main: undefined;
@@ -337,31 +339,7 @@ const WebShellHeader: React.FC<{
   const isHistoryActive = currentRouteName === "HistoryScreen";
   const isAboutActive = currentRouteName === "AboutAppScreen";
   const isReportsActive = currentRouteName === "PrintScreen" || currentRouteName === "ReportSettings";
-  const languageOptions = [
-    { code: "en", label: "English" },
-    { code: "hi", label: "हिन्दी" },
-    { code: "es", label: "Español" },
-    { code: "ja", label: "日本語" },
-    { code: "fr", label: "Français" },
-    { code: "zh", label: "中文" },
-    { code: "ko", label: "한국어" },
-    { code: "ru", label: "Русский" },
-    { code: "pt", label: "Português" },
-    { code: "de", label: "Deutsch" },
-    { code: "vi", label: "Tiếng Việt" },
-    { code: "mg", label: "Malagasy" },
-    { code: "da", label: "Dansk" },
-    { code: "ta", label: "தமிழ்" },
-    { code: "bn", label: "বাংলা" },
-    { code: "id", label: "Bahasa Indonesia" },
-    { code: "tr", label: "Türkçe" },
-    { code: "te", label: "తెలుగు" },
-    { code: "pa", label: "ਪੰਜਾਬੀ" },
-    // RTL languages - the app mirrors its layout for these via src/components/utils/rtl.ts
-    { code: "fa", label: "فارسی" },
-    { code: "ur", label: "اردو" },
-    { code: "he", label: "עברית" },
-  ];
+  const languageOptions = SELECTABLE_LANGUAGES.map(({ code, name }) => ({ code, label: name }));
 
   const goRoot = (name: string, params?: any) => {
     setReportsOpen(false);
@@ -629,26 +607,16 @@ const WebPage: React.FC<{ children: React.ReactNode; routeName?: string }> = ({ 
   );
 };
 const WebPageFullBleed: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Web scrolls this page via CSS (webStyles.page's overflowY), which has no
-  // native equivalent. Only HomeScreen (the sole user of this wrapper) has no
-  // ScrollView of its own, so wrapping in one here on native is safe — no
-  // risk of the nested-ScrollView collapse that would happen on the other
-  // (WebPage-wrapped) screens, which already scroll internally.
-  if (Platform.OS === "web") {
-    return (
-      <View style={[webStyles.page, webStyles.pageNoPadding]}>
-        <View style={webStyles.pageInnerFluid}>{children}</View>
-      </View>
-    );
-  }
-
+  // HomeScreen (the sole user of this wrapper) owns its vertical scrolling on every platform
+  // via its own ScrollView, in both its wide and compact layouts. This wrapper therefore only
+  // supplies the bounded, full-width slot: it must NOT add a second scroll container on top
+  // (the old native-only ScrollView here would now nest inside Home's, and two scrollers
+  // competing for the same gesture is exactly what we avoid). `page`'s web overflowY stays as
+  // a harmless fallback: Home's ScrollView is bounded by this slot, so the page never overflows.
   return (
-    <ScrollView
-      style={[webStyles.page, webStyles.pageNoPadding]}
-      contentContainerStyle={{ flexGrow: 1 }}
-    >
+    <View style={[webStyles.page, webStyles.pageNoPadding]}>
       <View style={webStyles.pageInnerFluid}>{children}</View>
-    </ScrollView>
+    </View>
   );
 };
 
@@ -1108,7 +1076,13 @@ const DrawerNavigator: React.FC = () => {
   }
 
   return (
-    <Stack.Navigator id={undefined} screenOptions={{ headerShown: false }}>
+    // Mobile shell (narrow web/Electron windows, phones). On web, cardStyle bounds each card to the
+    // window so the screens' own ScrollViews can scroll (see WEB_BOUNDED_CARD_STYLE); undefined on
+    // native, so iOS/Android layouts are unchanged.
+    <Stack.Navigator
+      id={undefined}
+      screenOptions={{ headerShown: false, cardStyle: WEB_BOUNDED_CARD_STYLE }}
+    >
       <Stack.Screen name="Drawer" component={DrawerScreens} />
       <Stack.Screen name="Profile" component={ProfileScreen} />
       <Stack.Screen name="HistoryScreen" component={HistoryScreen} />

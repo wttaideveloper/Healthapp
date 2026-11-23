@@ -4,7 +4,7 @@ import { StackNavigationProp } from "@react-navigation/stack";
 import { useTranslation } from "react-i18next";
 import { RootStackParamList } from "../navigation/AppNavigator";
 import Font from "../components/CustomisedFont";
-import { CORE_MEDICAL_SOURCES } from "../components/utils/medicalSources";
+import { CORE_MEDICAL_SOURCES, getLocalizedSource } from "../components/utils/medicalSources";
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
 
 type AboutAppScreenProps = {
@@ -48,17 +48,20 @@ const AboutAppScreen: React.FC<AboutAppScreenProps> = ({ navigation }) => {
         </View>
         <View style={styles.sourcesContainer}>
           <Text style={styles.sourcesTitle}>{t("Rs_MedicalSources")}</Text>
-          {CORE_MEDICAL_SOURCES.map((source) => (
-            <TouchableOpacity
-              key={source.url}
-              style={styles.sourceItem}
-              onPress={() => openSource(source.url)}
-            >
-              <Text style={styles.sourceTitle}>{source.title}</Text>
-              <Text style={styles.sourceDescription}>{source.description}</Text>
-              <Text style={styles.sourceUrl}>{source.url}</Text>
-            </TouchableOpacity>
-          ))}
+          {CORE_MEDICAL_SOURCES.map((rawSource) => {
+            const source = getLocalizedSource(rawSource, t);
+            return (
+              <TouchableOpacity
+                key={source.url}
+                style={styles.sourceItem}
+                onPress={() => openSource(source.url)}
+              >
+                <Text style={styles.sourceTitle}>{source.title}</Text>
+                <Text style={styles.sourceDescription}>{source.description}</Text>
+                <Text style={styles.sourceUrl}>{source.url}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </ScrollView>
     </View>

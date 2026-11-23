@@ -1,9 +1,10 @@
-import { Alert, Image, Platform, StyleSheet, TouchableOpacity, View } from "react-native";
+import { Alert, Image, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { goBackOrFallback } from "../components/utils/navigationBack";
 import React, { useCallback } from "react";
 import Button from "../components/Button";
 import * as FileSystem from "expo-file-system";
 import { brandTemplatePdf } from "../components/utils/pdfBranding";
+import { renderContactLineNative } from "../components/utils/contactLineNative";
 import { Asset } from "expo-asset";
 import { icons } from "../components/images";
 import Font from "../components/CustomisedFont";
@@ -21,6 +22,7 @@ type PrintScreenProps = DrawerScreenProps<DrawerParamList, "PrintScreen">;
 type PaperSize = "A4_SIZE" | "US_LETTER";
 type DocType = "Report" | "Questionnaire";
 type LanguageCode =
+  | "ar"
   | "bn"
   | "da"
   | "de"
@@ -44,6 +46,14 @@ type LanguageCode =
   | "vi"
   | "zh";
 
+/**
+ * Per-language assets (preview image or PDF template). A language may have none: Arabic is
+ * selectable but no Arabic printable PDFs have been supplied yet, so it is intentionally
+ * absent from the tables below and the screen says so instead of silently showing English.
+ * English is always present.
+ */
+type LocalizedAssets = Partial<Record<LanguageCode, number>> & { en: number };
+
 type SettingsRecord = {
   image?: string | null;
   phoneNumber?: string | null;
@@ -51,6 +61,7 @@ type SettingsRecord = {
 };
 
 const SUPPORTED_LANGUAGES: LanguageCode[] = [
+  "ar",
   "bn",
   "da",
   "de",
@@ -80,32 +91,17 @@ const normalizeLanguage = (value: string | undefined): LanguageCode => {
   return SUPPORTED_LANGUAGES.includes(base) ? base : "en";
 };
 
-const reportPreviewA4: Record<LanguageCode, number> = {
-  // Interim: Bangla reuses the English preview thumbnail until a localized
-  // Report_bn.png is supplied. Preview is display-only and does not affect
-  // which PDF template is generated, downloaded, or shared.
-  bn: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Indonesian reuses the English preview thumbnail until a localized
-  // Report_id.png is supplied. Preview is display-only.
-  id: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Turkish reuses the English preview thumbnail until a localized
-  // Report_tr.png is supplied. Preview is display-only.
-  tr: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Telugu reuses the English preview thumbnail until a localized
-  // Report_te.png is supplied. Preview is display-only.
-  te: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Punjabi reuses the English preview thumbnail until a localized
-  // Report_pa.png is supplied. Preview is display-only.
-  pa: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Persian reuses the English preview thumbnail until a localized
-  // Report_fa.png is supplied. Preview is display-only.
-  fa: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Urdu reuses the English preview thumbnail until a localized
-  // Report_ur.png is supplied. Preview is display-only.
-  ur: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
-  // Interim: Hebrew reuses the English preview thumbnail until a localized
-  // Report_he.png is supplied. Preview is display-only.
-  he: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
+// Previews are page-1 renders of the A4 PDFs in assets/files/Reports/A4_SIZE, one per
+// language that has a printable PDF (display-only; they never decide which PDF is used).
+const reportPreviewA4: LocalizedAssets = {
+  bn: require("../../assets/files/Reports/A4_SIZE/Report_bn.png"),
+  id: require("../../assets/files/Reports/A4_SIZE/Report_id.png"),
+  tr: require("../../assets/files/Reports/A4_SIZE/Report_tr.png"),
+  te: require("../../assets/files/Reports/A4_SIZE/Report_te.png"),
+  pa: require("../../assets/files/Reports/A4_SIZE/Report_pa.png"),
+  fa: require("../../assets/files/Reports/A4_SIZE/Report_fa.png"),
+  ur: require("../../assets/files/Reports/A4_SIZE/Report_ur.png"),
+  he: require("../../assets/files/Reports/A4_SIZE/Report_he.png"),
   da: require("../../assets/files/Reports/A4_SIZE/Report_da.png"),
   de: require("../../assets/files/Reports/A4_SIZE/Report_de.png"),
   en: require("../../assets/files/Reports/A4_SIZE/Report_en.png"),
@@ -122,32 +118,17 @@ const reportPreviewA4: Record<LanguageCode, number> = {
   zh: require("../../assets/files/Reports/A4_SIZE/Report_zh.png"),
 };
 
-const questionnairePreviewA4: Record<LanguageCode, number> = {
-  // Interim: Bangla reuses the English preview thumbnail until a localized
-  // Questionnaire_bn.png is supplied. Preview is display-only and does not
-  // affect which PDF template is generated, downloaded, or shared.
-  bn: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Indonesian reuses the English preview thumbnail until a localized
-  // Questionnaire_id.png is supplied. Preview is display-only.
-  id: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Turkish reuses the English preview thumbnail until a localized
-  // Questionnaire_tr.png is supplied. Preview is display-only.
-  tr: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Telugu reuses the English preview thumbnail until a localized
-  // Questionnaire_te.png is supplied. Preview is display-only.
-  te: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Punjabi reuses the English preview thumbnail until a localized
-  // Questionnaire_pa.png is supplied. Preview is display-only.
-  pa: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Persian reuses the English preview thumbnail until a localized
-  // Questionnaire_fa.png is supplied. Preview is display-only.
-  fa: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Urdu reuses the English preview thumbnail until a localized
-  // Questionnaire_ur.png is supplied. Preview is display-only.
-  ur: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
-  // Interim: Hebrew reuses the English preview thumbnail until a localized
-  // Questionnaire_he.png is supplied. Preview is display-only.
-  he: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
+// Previews are page-1 renders of the A4 PDFs in assets/files/Questionnaires/A4_SIZE, one per
+// language that has a printable PDF (display-only; they never decide which PDF is used).
+const questionnairePreviewA4: LocalizedAssets = {
+  bn: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_bn.png"),
+  id: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_id.png"),
+  tr: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_tr.png"),
+  te: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_te.png"),
+  pa: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_pa.png"),
+  fa: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_fa.png"),
+  ur: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_ur.png"),
+  he: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_he.png"),
   da: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_da.png"),
   de: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_de.png"),
   en: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_en.png"),
@@ -164,7 +145,7 @@ const questionnairePreviewA4: Record<LanguageCode, number> = {
   zh: require("../../assets/files/Questionnaires/A4_SIZE/Questionnaire_zh.png"),
 };
 
-const reportTemplates: Record<PaperSize, Record<LanguageCode, number>> = {
+const reportTemplates: Record<PaperSize, LocalizedAssets> = {
   A4_SIZE: {
     bn: require("../../assets/files/Reports/A4_SIZE/REPORT A4 bangla.pdf"),
     id: require("../../assets/files/Reports/A4_SIZE/REPORT A4 Indonesian.pdf"),
@@ -215,7 +196,7 @@ const reportTemplates: Record<PaperSize, Record<LanguageCode, number>> = {
   },
 };
 
-const questionnaireTemplates: Record<PaperSize, Record<LanguageCode, number>> = {
+const questionnaireTemplates: Record<PaperSize, LocalizedAssets> = {
   A4_SIZE: {
     bn: require("../../assets/files/Questionnaires/A4_SIZE/Bangla_A4.pdf"),
     id: require("../../assets/files/Questionnaires/A4_SIZE/Indonesian_A4.pdf"),
@@ -290,8 +271,14 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   const docType: DocType = route.params.screen === "Report" ? "Report" : "Questionnaire";
   const language = normalizeLanguage(i18n?.language);
 
-  const previewAsset =
-    docType === "Report" ? reportPreviewA4[language] : questionnairePreviewA4[language];
+  // The PDF actually served. It is the selected language whenever a PDF exists for it; if not
+  // (Arabic today) it is English, and the screen says so rather than silently serving English.
+  const templates = docType === "Report" ? reportTemplates : questionnaireTemplates;
+  const templateLanguage: LanguageCode = templates.A4_SIZE[language] ? language : "en";
+  const usingFallbackTemplate = templateLanguage !== language;
+
+  const previews = docType === "Report" ? reportPreviewA4 : questionnairePreviewA4;
+  const previewAsset = previews[templateLanguage] ?? previews.en;
 
   const fetchReportSettings = async () => {
     const currentSettings = (await getSettings()) as SettingsRecord | null;
@@ -308,10 +295,8 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
     }, [])
   );
 
-  const getTemplateAsset = (paperSize: PaperSize): number => {
-    const templates = docType === "Report" ? reportTemplates : questionnaireTemplates;
-    return templates[paperSize][language] ?? templates[paperSize].en;
-  };
+  const getTemplateAsset = (paperSize: PaperSize): number =>
+    templates[paperSize][templateLanguage] ?? templates[paperSize].en;
 
   const buildCustomizedPdf = async (
     paperSize: PaperSize
@@ -341,18 +326,26 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
       }
     }
 
-    const branded = await brandTemplatePdf(base64Template, {
-      logo: logoBase64,
-      address: customReport.address,
-      phoneNumber: customReport.phoneNumber,
-    });
+    const branded = await brandTemplatePdf(
+      base64Template,
+      {
+        logo: logoBase64,
+        address: customReport.address,
+        phoneNumber: customReport.phoneNumber,
+      },
+      // Contact text in scripts Helvetica lacks (Turkish ş/ğ, Arabic, Hebrew, Telugu, ...) is drawn
+      // by the device's text engine instead of having characters dropped.
+      { renderContactLine: renderContactLineNative }
+    );
     const modifiedPdfBytes = branded.bytes;
     const warnings: string[] = [];
     if (logoReadFailed || branded.logoFailed) warnings.push(t("brandingLogoInvalid"));
     if (branded.contactCharsDropped) warnings.push(t("brandingContactUnsupported"));
 
+    // Named after the template's real language (not the UI language) so an English fallback
+    // is never mislabelled.
     const outputFileName =
-      `${docType.toLowerCase()}_${paperSize.toLowerCase()}_${language}_${Date.now()}.pdf`;
+      `${docType.toLowerCase()}_${paperSize.toLowerCase()}_${templateLanguage}_${Date.now()}.pdf`;
     const outputPath = `${FileSystem.documentDirectory}${outputFileName}`;
 
     await FileSystem.writeAsStringAsync(outputPath, arrayBufferToBase64(modifiedPdfBytes), {
@@ -421,7 +414,15 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={styles.screen}>
+      {/* The page scrolls: the preview has a fixed height and the (translated) notice can run to
+          several lines, so on a short phone or a small Catalyst window the Download button would
+          otherwise be pushed off-screen with no way to reach it. */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
       <View
         style={{
           marginVertical: 20,
@@ -470,11 +471,16 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
         />
       </View>
 
+      {usingFallbackTemplate ? (
+        <Text style={styles.fallbackNotice}>{t("printableUnavailableNotice")}</Text>
+      ) : null}
+
       <Button
         title="Hs_Download"
         style={{ padding: 10, marginTop: 40 }}
         onPress={() => setDownloadModal(true)}
       />
+      </ScrollView>
 
       <Modal
         isVisible={downloadModal}
@@ -527,13 +533,32 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 export default PrintScreen;
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
+    backgroundColor: "white",
+  },
+  scroll: {
+    flex: 1,
+  },
+  // The ScrollView's content container: flexGrow (not flex: 1) so a tall window still spreads the
+  // content out while a short one lets it grow past the screen and scroll.
+  container: {
+    flexGrow: 1,
     backgroundColor: "white",
     paddingHorizontal: 20,
     paddingVertical: 10,
     flexDirection: "column",
     justifyContent: "space-between",
+  },
+  fallbackNotice: {
+    marginTop: 16,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#FFF8E5",
+    color: "#6B4E00",
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: "center",
   },
   modal: {
     justifyContent: "flex-end",

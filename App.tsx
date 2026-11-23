@@ -1,6 +1,8 @@
 import React, { useEffect } from "react";
-import { NavigationContainer } from "@react-navigation/native";
+import { NavigationContainer, useNavigationContainerRef } from "@react-navigation/native";
 import AppNavigator from "./src/navigation/AppNavigator";
+import GuestHistoryTransferPrompt from "./src/components/GuestHistoryTransferPrompt";
+import AccountChangeNavigationReset from "./src/components/AccountChangeNavigationReset";
 import { buildLinkingConfig } from "./src/navigation/linking";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SubscriptionProvider } from "./src/context/subScriptionContext";
@@ -19,6 +21,8 @@ const App: React.FC = () => {
   const [isNavReady, setIsNavReady] = React.useState(false);
   const [showWebPreloader, setShowWebPreloader] = React.useState(Platform.OS === "web");
   const bootStartRef = React.useRef<number>(Date.now());
+  // Lets AccountChangeNavigationReset reset navigation when the signed-in account ends or changes.
+  const navigationRef = useNavigationContainerRef();
 
   const linking = React.useMemo(
     () => buildLinkingConfig(Platform.OS === "web" && typeof window !== "undefined" ? window.location.pathname : ""),
@@ -157,11 +161,14 @@ const App: React.FC = () => {
             <AuthProvider>
               <SubscriptionProvider>
                 <NavigationContainer
+                  ref={navigationRef}
                   linking={linking}
                   documentTitle={documentTitle}
                   onReady={() => setIsNavReady(true)}
                 >
                   <AppNavigator />
+                  <AccountChangeNavigationReset navigationRef={navigationRef} />
+                  <GuestHistoryTransferPrompt />
                 </NavigationContainer>
               </SubscriptionProvider>
             </AuthProvider>

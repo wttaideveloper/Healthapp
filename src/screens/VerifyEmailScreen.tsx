@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -78,6 +79,11 @@ const VerifyEmailScreen: React.FC<VerifyEmailProps> = ({ route, navigation }) =>
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.backRow}>
         <BackButton fallback={{ name: "SignUp" }} />
       </View>
@@ -117,6 +123,7 @@ const VerifyEmailScreen: React.FC<VerifyEmailProps> = ({ route, navigation }) =>
           <Text style={styles.secondaryText}>{t("backToSignIn")}</Text>
         </TouchableOpacity>
       </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 };
@@ -127,11 +134,17 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     marginBottom: 12,
   },
+  // The root fills the screen; the form scrolls inside it so every field and button stays reachable
+  // on short phones, with the keyboard open, and in small desktop windows.
   container: {
     flex: 1,
     backgroundColor: "#f3f7fb",
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: "center",
     paddingHorizontal: 20,
+    paddingVertical: 16,
   },
   card: {
     // Unlike SignIn/SignUp/ForgotPassword (which all cap their card at 420-560px),

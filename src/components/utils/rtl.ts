@@ -21,10 +21,11 @@ import i18n from "../i18n";
 /**
  * Central RTL infrastructure.
  *
- * The app ships 25 translation bundles. Four of them are written right-to-left.
- * None of the four are exposed in the language pickers yet, so every helper here
- * currently resolves to the LTR branch for all 19 visible languages - this module
- * is infrastructure, not a behaviour change.
+ * The app ships 25 translation bundles (23 are offered in the language pickers, see
+ * utils/languages.ts). Four of them are written right-to-left - Arabic, Persian, Urdu
+ * and Hebrew - and all four are offered, so these helpers resolve to the RTL branch
+ * whenever one of them is active. The same list decides the `dir` of the generated
+ * report PDF (ReportScreen).
  */
 export const RTL_LANGUAGES = ["ar", "fa", "ur", "he"] as const;
 

@@ -17,6 +17,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import Button from "../components/Button";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { switchLanguage } from "../components/utils/rtl";
+import { SELECTABLE_LANGUAGES } from "../components/utils/languages";
 import { useResponsiveLayout } from "../components/utils/layout";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,32 +25,7 @@ type ChangeLanguageProps = {
   navigation: StackNavigationProp<RootStackParamList, "ChangeLanguage">;
 };
 
-const languages = [
-  { code: "hi", name: "हिंदी", letter: "अ" }, // Hindi
-  { code: "en", name: "English", letter: "A" }, // English
-  { code: "es", name: "Español", letter: "A" }, // Spanish
-  { code: "ja", name: "日本語", letter: "あ" }, // Japanese
-  { code: "fr", name: "Français", letter: "A" }, // French
-  { code: "zh", name: "中文", letter: "中文" }, // Chinese
-  { code: "ko", name: "한국어", letter: "ㄱ" }, // Korean
-  { code: "ru", name: "Русский", letter: "A" }, // Russian
-  { code: "pt", name: "Português", letter: "A" }, // Portuguese
-  { code: "de", name: "Deutsch", letter: "A" }, // German
-  // { code: "pap", name: "Papiamentu", letter: "A" }, // Papiamentu
-  { code: "vi", name: "Tiếng Việt", letter: "A" }, // Vietnamese
-  { code: "mg", name: "Malagasy", letter: "A" }, // Malagasy
-  { code: "da", name: "Dansk", letter: "A" }, // Danish
-  { code: "ta", name: "தமிழ்", letter: "அ" }, // Tamil
-  { code: "bn", name: "বাংলা", letter: "ব" }, // Bangla
-  { code: "id", name: "Bahasa Indonesia", letter: "A" }, // Indonesian
-  { code: "tr", name: "Türkçe", letter: "A" }, // Turkish
-  { code: "te", name: "తెలుగు", letter: "అ" }, // Telugu
-  { code: "pa", name: "ਪੰਜਾਬੀ", letter: "ਪ" }, // Punjabi
-  // RTL languages - the app mirrors its layout for these via src/components/utils/rtl.ts
-  { code: "fa", name: "فارسی", letter: "ف" }, // Persian
-  { code: "ur", name: "اردو", letter: "ا" }, // Urdu
-  { code: "he", name: "עברית", letter: "ע" }, // Hebrew
-];
+const languages = SELECTABLE_LANGUAGES;
 
 const ChangeLanguage: React.FC<ChangeLanguageProps> = ({ navigation }) => {
   const { t } = useTranslation();

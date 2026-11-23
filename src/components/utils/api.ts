@@ -13,20 +13,49 @@ export class ApiError extends Error {
   status?: number;
   isNetworkError: boolean;
   isTimeout: boolean;
+  /**
+   * The server answered with a success status but not with the expected content (an HTML page from
+   * a captive portal or proxy, an empty body, a changed shape). It says nothing about the request
+   * itself, so callers must not read it as "the credential was rejected".
+   */
+  isInvalidResponse: boolean;
 
   constructor(
     message: string,
-    options: { status?: number; isNetworkError?: boolean; isTimeout?: boolean } = {}
+    options: {
+      status?: number;
+      isNetworkError?: boolean;
+      isTimeout?: boolean;
+      isInvalidResponse?: boolean;
+    } = {}
   ) {
     super(message);
     this.name = "ApiError";
     this.status = options.status;
     this.isNetworkError = Boolean(options.isNetworkError);
     this.isTimeout = Boolean(options.isTimeout);
+    this.isInvalidResponse = Boolean(options.isInvalidResponse);
   }
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Central hook for "the server rejected this credential" (HTTP 401 on a request that carried an
+ * access token). The auth provider registers it so every authenticated call, wherever it is made,
+ * leads to the same re-validation of the session instead of each caller handling (or ignoring) it.
+ *
+ * It receives the TOKEN the rejected request used, so the provider can ignore a rejection that
+ * belongs to an older session. It is only a signal: it is never awaited and cannot change the
+ * error the caller receives. Requests without a token (sign-in, sign-up, password reset) never
+ * trigger it, and neither does the validation call itself (`/auth/me`), which would loop.
+ */
+type UnauthorizedHandler = (accessToken: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export const setUnauthorizedHandler = (handler: UnauthorizedHandler | null): void => {
+  unauthorizedHandler = handler;
+};
 
 const rawBase = (process.env.EXPO_PUBLIC_API_BASE_URL ?? "").trim();
 const baseNoSlash = rawBase.replace(/\/$/, "");
@@ -162,6 +191,16 @@ export const apiRequest = async <T>(
 
     const message = toUserFacingHttpError(res.status, serverMessage);
     console.warn(`[API] ${res.status} ${normalizedPath}:`, serverMessage ?? message);
+
+    if (res.status === 401 && accessToken && normalizedPath !== "/auth/me") {
+      try {
+        unauthorizedHandler?.(accessToken);
+      } catch (handlerError) {
+        // A faulty handler must never change what the caller sees.
+        console.warn("[API] unauthorized handler failed:", handlerError);
+      }
+    }
+
     throw new ApiError(message, { status: res.status });
   }
 

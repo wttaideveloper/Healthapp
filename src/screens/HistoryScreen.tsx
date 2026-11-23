@@ -1,5 +1,6 @@
 import React, { useCallback } from "react";
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -47,6 +48,21 @@ import { verifySubscriptionStatus } from "../components/utils/purchase";
 import { forwardIcon } from "../components/utils/rtl";
 import { notify } from "../components/utils/notify";
 import { EmptyGroupExportError } from "../components/utils/csvGenerator";
+import { isReportStorageError } from "../components/utils/historyStorage";
+import {
+  getMovableGuestHistory,
+  notifyGuestTransferOutcome,
+  offerGuestTransfer,
+} from "../components/utils/guestTransfer";
+import {
+  acceptHistoryOffer,
+  getHistoryOffers,
+  getHistoryProtectionStatus,
+  HistoryOffer,
+  HistoryProtectionStatus,
+  requestRecoveryScan,
+} from "../components/utils/historyOffers";
+import { useAuth } from "../context/authContext";
 
 // type HistoryScreenProps = {navigation: DrawerScreenProps<DrawerParamList, "HistoryScreen">}
 type NavigationProps = StackNavigationProp<StackParamList, "HistoryScreen">;
@@ -73,12 +89,35 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   const [fromDate, setFromDate] = React.useState<Date | null>(null);
   const [toDate, setToDate] = React.useState<Date | null>(null);
   const [reportsLength, setReportsLength] = React.useState<number>(0);
+  // "loading" until the first read finishes, so an empty list is never shown while storage is
+  // still being read; "error" when a read failed (which is not the same as "no reports").
+  const [historyStatus, setHistoryStatus] = React.useState<"loading" | "ready" | "error">("loading");
+  const [historyError, setHistoryError] = React.useState<string>("unavailable");
+  // History is per account: when the signed-in account changes, drop what is on screen so one
+  // account's reports can never flash up for another while the new list loads.
+  const { user } = useAuth();
+  const ownerKey = user?.id ?? "guest";
+  // The owner the screen is showing RIGHT NOW. Every asynchronous read remembers the owner it
+  // started for and is dropped if the account changed before it finished, so a slow read for the
+  // previous account can never repaint this one.
+  const ownerKeyRef = React.useRef(ownerKey);
+  ownerKeyRef.current = ownerKey;
+  // Bumped on every list reset and on every account change. A list read only applies its result
+  // if no newer reset (a filter change, a refresh, an account change) has started since.
+  const listGenerationRef = React.useRef(0);
   // console.log(filterGender, "filterGender");
 
   const getReportsCount = async () => {
-    const res = await getTotalReportCount();
-    console.log(res, " Total reports count");
-    setReportsLength(res);
+    const startedFor = ownerKeyRef.current;
+    try {
+      const res = await getTotalReportCount();
+      if (startedFor !== ownerKeyRef.current) return;
+      console.log(res, " Total reports count");
+      setReportsLength(res);
+    } catch (error) {
+      // The list below reports the failure; the counter just keeps its last value.
+      console.warn("Failed to load the total report count:", error);
+    }
   };
 
   let filters = {
@@ -106,20 +145,32 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   // };
 
   const fetchReports = async (reset = false) => {
+    // A reset starts a new generation; a "load more" belongs to the generation it started in.
+    const generation = reset ? ++listGenerationRef.current : listGenerationRef.current;
     try {
       if (reset) {
         setPage(0);
         setHasMore(true);
+        // Retrying after an error shows the spinner again; a plain refresh keeps what is shown.
+        setHistoryStatus((status) => (status === "error" ? "loading" : status));
       }
       const offset = reset ? 0 : page * limit;
       const newData = await getAllReports(filters, limit, offset);
       // console.log(newData,"new data");
 
+      // Superseded while it was running (newer reset, or a different account): drop it.
+      if (generation !== listGenerationRef.current) return;
+
       if (newData.length < limit) setHasMore(false);
 
       setReports((prev) => (reset ? newData : [...prev, ...newData]));
+      setHistoryStatus("ready");
     } catch (error) {
+      if (generation !== listGenerationRef.current) return;
       console.error("Failed to load reports:", error);
+      // Not "no reports": keep whatever is already listed and say the read failed.
+      setHistoryError(isReportStorageError(error) ? error.code : "unavailable");
+      setHistoryStatus("error");
     } finally {
       setIsLoadingMore(false);
     }
@@ -141,15 +192,29 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     setIsDeleted(true);
     setIsSelectAll(false);
   };
-  const deleteGroupByArrayOfId = () => {
-    deleteGroups(selectedGroupIdsToDelete);
-    const updatedArray = groupsArray.filter(
-      (item) => !selectedGroupIdsToDelete.includes(item.id)
-    );
-    setGroupsArray(updatedArray);
-    setSelectedGroupIdsToDelete([]);
-    setIsDeleted(true);
-    setIsSelectAll(false);
+  const deleteGroupByArrayOfId = async () => {
+    const ids = selectedGroupIdsToDelete;
+    try {
+      // Only this account's own groups can be deleted; anything else is refused and nothing changes.
+      await deleteGroups(ids);
+      setIsDeleted(true);
+    } catch (error) {
+      console.error("Failed to delete the groups:", error);
+      notify(
+        t("errorTitle"),
+        groupActionErrorText(
+          error,
+          t("historyGroupFailed", {
+            defaultValue: "The group could not be updated. Nothing was deleted. Please try again.",
+          })
+        )
+      );
+    } finally {
+      setSelectedGroupIdsToDelete([]);
+      setIsSelectAll(false);
+      // Show what is actually stored, not what we hoped happened.
+      GetAllGroupsAvailable();
+    }
   };
   const [searchText, setSearchText] = React.useState("");
   const [tab, setTab] = React.useState("List");
@@ -158,6 +223,17 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   const [selectedGroupIdsToDelete, setSelectedGroupIdsToDelete] =
     React.useState([]);
   const [groupsArray, setGroupsArray] = React.useState([]);
+  // Why the groups could not be loaded (null = they loaded). An empty list and a failed read are
+  // different things: a failure is shown as an error with a retry, never as "no groups".
+  const [groupsError, setGroupsError] = React.useState<null | "unavailable" | "failed">(null);
+  // Text for a failed group action; the local-database-preparation failure gets its own wording.
+  const groupActionErrorText = (error: unknown, fallback: string): string =>
+    isReportStorageError(error) && error.code === "migration-failed"
+      ? t("historyGroupsUnavailable", {
+          defaultValue:
+            "Groups are temporarily unavailable on this device. Your reports and groups have not been deleted.",
+        })
+      : fallback;
 
   const [reports, setReports] = React.useState<HealthReport[]>([]);
 
@@ -236,10 +312,26 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     if (newGroupName.trim() === "") {
       return;
     }
-    const groupId = await createGroup(newGroupName, "Description");
-    selectedReportIds.length > 0
-      ? await addReportsToGroup(groupId, selectedReportIds)
-      : null;
+    try {
+      const groupId = await createGroup(newGroupName, "Description");
+      if (selectedReportIds.length > 0) {
+        await addReportsToGroup(groupId, selectedReportIds);
+      }
+    } catch (error) {
+      console.error("Failed to create the group:", error);
+      notify(
+        t("errorTitle"),
+        groupActionErrorText(
+          error,
+          t("historyGroupFailed", {
+            defaultValue: "The group could not be updated. Nothing was deleted. Please try again.",
+          })
+        )
+      );
+      // The group may exist even if adding the reports failed: show what is really stored.
+      GetAllGroupsAvailable();
+      return;
+    }
     GetAllGroupsAvailable();
     setIsGroupModalVisible(false);
     setIsNewGroupPressed(false);
@@ -258,10 +350,22 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   };
 
   const GetAllGroupsAvailable = async () => {
-    const res = await getAllGroups();
-    console.log(res, "GetAllGroupsAvailable");
+    const startedFor = ownerKeyRef.current;
+    try {
+      const res = await getAllGroups();
+      // The account changed while this was running: these groups belong to the previous one.
+      if (startedFor !== ownerKeyRef.current) return;
+      console.log(res, "GetAllGroupsAvailable");
 
-    setGroupsArray(res);
+      setGroupsArray(res);
+      setGroupsError(null);
+    } catch (error) {
+      // A failed read must not crash the screen, and must not look like "no groups": say so. The
+      // groups already shown for this account are kept (nothing was deleted).
+      console.warn("Failed to load groups:", error);
+      if (startedFor !== ownerKeyRef.current) return;
+      setGroupsError(isReportStorageError(error) && error.code === "migration-failed" ? "unavailable" : "failed");
+    }
   };
 
   useFocusEffect(
@@ -269,6 +373,36 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       GetAllGroupsAvailable();
     }, [tab])
   );
+
+  // A different account (or sign-out / sign-in) is now the owner: clear the previous owner's
+  // reports from memory immediately and load this owner's list. Nothing in storage is touched.
+  const lastOwnerKeyRef = React.useRef(ownerKey);
+  React.useEffect(() => {
+    if (lastOwnerKeyRef.current === ownerKey) return;
+    lastOwnerKeyRef.current = ownerKey;
+    // Anything still in flight for the previous account is now stale: it must not repaint this one.
+    listGenerationRef.current += 1;
+    setReports([]);
+    setReportsLength(0);
+    setGroupsArray([]);
+    setGroupsError(null);
+    setSelectedReportIds([]);
+    setSelectedGroupIdsToDelete([]);
+    setSelectedGroupIdsToAddReport("");
+    setIsSelectAll(false);
+    setOffers([]);
+    setProtection(null);
+    setMovableGuest(null);
+    setDismissedOffers([]);
+    setDismissedNotices([]);
+    setHistoryStatus("loading");
+    fetchReports(true);
+    getReportsCount();
+    GetAllGroupsAvailable();
+    loadOffers();
+    loadProtection();
+    loadMovableGuest();
+  }, [ownerKey]);
 
   const [exportingGroupId, setExportingGroupId] = React.useState<string | null>(
     null
@@ -291,6 +425,188 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     }
   };
   const { t } = useTranslation();
+
+  // History that is on this device but not tied to the signed-in account (see
+  // utils/historyOffers.ts). The screen only ever shows COUNTS and progress, never contents:
+  //   - unassigned reports from before accounts were tracked: visible to nobody, kept untouched;
+  //   - desktop recovery progress, including when it is incomplete (the discovery step is a
+  //     heuristic, so "found nothing" is never presented as proof that nothing exists);
+  //   - recovered history offered to the one account it was found signed in as. The desktop app asks
+  //     for the confirmation itself, in a native dialog. Nothing is merged in automatically.
+  const [offers, setOffers] = React.useState<HistoryOffer[]>([]);
+  const [protection, setProtection] = React.useState<HistoryProtectionStatus | null>(null);
+  const [dismissedOffers, setDismissedOffers] = React.useState<string[]>([]);
+  const [dismissedNotices, setDismissedNotices] = React.useState<string[]>([]);
+  const [offerBusy, setOfferBusy] = React.useState(false);
+  const [recheckBusy, setRecheckBusy] = React.useState(false);
+  const offerKey = (offer: HistoryOffer) => `recovered:${offer.sourceId}`;
+
+  const loadOffers = async () => {
+    const startedFor = ownerKeyRef.current;
+    const next = await getHistoryOffers();
+    if (startedFor === ownerKeyRef.current) setOffers(next);
+  };
+
+  const loadProtection = async () => {
+    const startedFor = ownerKeyRef.current;
+    const next = await getHistoryProtectionStatus();
+    if (startedFor === ownerKeyRef.current) setProtection(next);
+  };
+
+  // Reports the person created on this device before signing in (the guest's), which they can move
+  // into their account. Counts only; nothing moves until they confirm (utils/guestTransfer.ts).
+  const [movableGuest, setMovableGuest] = React.useState<{ reports: number; groups: number } | null>(null);
+  const [transferBusy, setTransferBusy] = React.useState(false);
+
+  const loadMovableGuest = async () => {
+    const startedFor = ownerKeyRef.current;
+    const next = await getMovableGuestHistory();
+    if (startedFor === ownerKeyRef.current) {
+      setMovableGuest(next ? { reports: next.reports, groups: next.groups } : null);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      loadOffers();
+      loadProtection();
+      loadMovableGuest();
+    }, [ownerKey])
+  );
+
+  const reviewGuestTransfer = async () => {
+    if (transferBusy) return;
+    setTransferBusy(true);
+    try {
+      // Asks first; the move is all-or-nothing and leaves the guest data untouched on any failure.
+      notifyGuestTransferOutcome(t, await offerGuestTransfer(t));
+    } finally {
+      setTransferBusy(false);
+    }
+    fetchReports(true);
+    getReportsCount();
+    GetAllGroupsAvailable();
+    loadMovableGuest();
+  };
+
+  const reviewOffer = async (offer: HistoryOffer) => {
+    if (offerBusy) return;
+    setOfferBusy(true);
+    try {
+      // The desktop app shows its own confirmation dialog first; declining changes nothing.
+      await acceptHistoryOffer(offer);
+    } catch (error) {
+      console.error("Could not add the reports to this account:", error);
+      notify(
+        t("errorTitle"),
+        t("historyOfferFailed", {
+          defaultValue: "The reports could not be added. Nothing was changed.",
+        })
+      );
+    } finally {
+      setOfferBusy(false);
+    }
+    fetchReports(true);
+    getReportsCount();
+    GetAllGroupsAvailable();
+    loadOffers();
+    loadProtection();
+  };
+
+  const recheckRecovery = async () => {
+    if (recheckBusy) return;
+    setRecheckBusy(true);
+    try {
+      await requestRecoveryScan();
+    } finally {
+      setRecheckBusy(false);
+    }
+    // The scan runs in the background; show its latest state (the notice refreshes on focus too).
+    loadProtection();
+    loadOffers();
+  };
+
+  // The notices to show, as plain text. Counts and progress only.
+  const protectionNotices: { key: string; text: string; canRecheck?: boolean }[] = [];
+  if (protection) {
+    if (protection.unassignedReports && protection.unassignedReports > 0) {
+      protectionNotices.push({
+        key: "unassigned",
+        text: t("historyUnassignedNotice", {
+          number: protection.unassignedReports,
+          defaultValue:
+            "{{number}} report(s) saved by an earlier version of Health Age on this device cannot be linked to any account, so we cannot tell whose they are. They are kept safely and untouched, but they are not shown in History, groups or exports.",
+        }),
+      });
+    }
+    const desktop = protection.desktop;
+    if (desktop) {
+      if (desktop.reportsNotLinked > 0) {
+        protectionNotices.push({
+          key: "recovered-not-linked",
+          text: t("historyRecoveredNotLinkedNotice", {
+            number: desktop.reportsNotLinked,
+            defaultValue:
+              "{{number}} report(s) from earlier versions of the desktop app were found on this computer but cannot be linked to your account. They are kept safely and are not shown.",
+          }),
+        });
+      }
+      if (desktop.unreadableSources > 0) {
+        protectionNotices.push({
+          key: "recovered-unreadable",
+          text: t("historyRecoveredUnreadableNotice", {
+            defaultValue:
+              "Some history stored by an earlier version of the desktop app could not be read. It was kept untouched.",
+          }),
+        });
+      }
+      if (desktop.scanState === "running" || desktop.scanState === "scheduled") {
+        protectionNotices.push({
+          key: "recovery-running",
+          text: t("historyRecoveryRunning", {
+            defaultValue: "Checking this computer for history saved by earlier versions of the desktop app…",
+          }),
+        });
+      } else if (desktop.scanState === "incomplete") {
+        const parts = [
+          t("historyRecoveryIncompleteNotice", {
+            defaultValue:
+              "Checking for history from earlier versions of the desktop app is incomplete. This check can miss older history, so finding nothing does not mean nothing was saved.",
+          }),
+        ];
+        if (desktop.unresolved > 0) {
+          parts.push(
+            t("historyRecoveryUnresolved", {
+              number: desktop.unresolved,
+              total: desktop.candidates,
+              defaultValue: "{{number}} of {{total}} possible location(s) could not be read yet.",
+            })
+          );
+        }
+        if (desktop.filesSkipped > 0 || desktop.filesFailed > 0) {
+          parts.push(
+            t("historyRecoveryFilesNote", {
+              defaultValue: "Some stored files could not be scanned.",
+            })
+          );
+        }
+        if (!desktop.backupOk) {
+          parts.push(
+            t("historyRecoveryBackupNote", {
+              defaultValue: "A complete safety copy of the stored data could not be made this time.",
+            })
+          );
+        }
+        protectionNotices.push({ key: "recovery-incomplete", text: parts.join(" "), canRecheck: true });
+      }
+    }
+  }
+  // Said under the empty list: the automatic check finished without finding anything, which is NOT
+  // proof that nothing was saved.
+  const showNothingFoundHint =
+    protection?.desktop?.scanState === "finished" &&
+    protection.desktop.reportsForThisAccount === 0 &&
+    protection.desktop.reportsNotLinked === 0;
 
   const navigateToReport = React.useCallback(
     (reportDetails: any, answersArray: any[], reportId: string) => {
@@ -426,6 +742,110 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       <View
         style={{ width: "100%", borderWidth: 1, borderColor: "#F4F6F9" }}
       ></View>
+      {movableGuest && !dismissedNotices.includes("guest-transfer") ? (
+        <View
+          style={{
+            marginTop: 10,
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: "#EAF7EE",
+            borderWidth: 1,
+            borderColor: "#BFE3C9",
+          }}
+        >
+          <Text style={{ color: "#1E4D2B", fontSize: 13, lineHeight: 18 }}>
+            {t("guestTransferBanner", {
+              number: movableGuest.reports,
+              defaultValue:
+                "{{number}} report(s) were created on this device before you signed in. They are not part of your account yet.",
+            })}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
+            <TouchableOpacity onPress={reviewGuestTransfer} disabled={transferBusy}>
+              <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
+                {t("historyOfferReview", { defaultValue: "Review…" })}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setDismissedNotices((prev) => [...prev, "guest-transfer"])}
+            >
+              <Text style={{ color: "#92979f", fontWeight: "bold" }}>
+                {t("historyNoticeHide", { defaultValue: "Hide" })}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+      {protectionNotices
+        .filter((notice) => !dismissedNotices.includes(notice.key))
+        .map((notice) => (
+          <View
+            key={notice.key}
+            style={{
+              marginTop: 10,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: "#EEF6FB",
+              borderWidth: 1,
+              borderColor: "#C9E2F2",
+            }}
+          >
+            <Text style={{ color: "#1F3F5C", fontSize: 13, lineHeight: 18 }}>{notice.text}</Text>
+            <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
+              {notice.canRecheck ? (
+                <TouchableOpacity onPress={recheckRecovery} disabled={recheckBusy}>
+                  <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
+                    {t("historyRecoveryCheckAgain", { defaultValue: "Check again" })}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={() => setDismissedNotices((prev) => [...prev, notice.key])}
+              >
+                <Text style={{ color: "#92979f", fontWeight: "bold" }}>
+                  {t("historyNoticeHide", { defaultValue: "Hide" })}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+      {offers
+        .filter((offer) => !dismissedOffers.includes(offerKey(offer)))
+        .map((offer) => (
+          <View
+            key={offerKey(offer)}
+            style={{
+              marginTop: 10,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: "#FFF8E5",
+              borderWidth: 1,
+              borderColor: "#F0D6BA",
+            }}
+          >
+            <Text style={{ color: "#6B4E00", fontSize: 13, lineHeight: 18 }}>
+              {t("historyRecoveredOffer", {
+                number: offer.count,
+                defaultValue:
+                  "{{number}} report(s) from an earlier version of Health Age were found on this computer while your account was signed in. That is not proof they are yours. Review them to decide whether to add them to your account.",
+              })}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
+              <TouchableOpacity onPress={() => reviewOffer(offer)} disabled={offerBusy}>
+                <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
+                  {t("historyOfferReview", { defaultValue: "Review…" })}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setDismissedOffers((prev) => [...prev, offerKey(offer)])}
+              >
+                <Text style={{ color: "#92979f", fontWeight: "bold" }}>
+                  {t("historyOfferNotNow", { defaultValue: "Not now" })}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
       <View
         style={{
           flexDirection: "row",
@@ -822,6 +1242,30 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                   </TouchableOpacity>
                 )}
               </View>
+            ) : historyStatus === "loading" ? (
+              // First read still in flight: say so instead of flashing "Nothing yet".
+              <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
+                <ActivityIndicator size="large" color="#0B9FD4" />
+                <Text style={{ color: "#92979f" }}>{t("loading")}</Text>
+              </View>
+            ) : historyStatus === "error" ? (
+              // A failed read is NOT an empty history. Nothing was deleted; offer a retry.
+              <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
+                <Text style={{ color: "#262F40", fontSize: 16, fontWeight: "600", textAlign: "center" }}>
+                  {historyError === "unreadable"
+                    ? t("historyUnreadable", {
+                        defaultValue:
+                          "Your saved reports could not be read. They have not been deleted or changed.",
+                      })
+                    : t("historyLoadFailed", {
+                        defaultValue:
+                          "Your reports could not be loaded right now. They have not been deleted.",
+                      })}
+                </Text>
+                <TouchableOpacity onPress={() => fetchReports(true)} style={{ padding: 10 }}>
+                  <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>{t("retryLabel")}</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
               <View
                 style={{
@@ -851,8 +1295,43 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                     textAlign: "center",
                   }}
                 ></Font>
+                {showNothingFoundHint ? (
+                  // The automatic check for earlier-version history found nothing. Said plainly, with
+                  // its limit, because the check is a heuristic and can miss older history.
+                  <View style={{ marginTop: 16, paddingHorizontal: 12, alignItems: "center", gap: 8 }}>
+                    <Text style={{ color: "#5B6573", fontSize: 12, lineHeight: 17, textAlign: "center" }}>
+                      {t("historyRecoveryNothingFound", {
+                        defaultValue:
+                          "No history from earlier versions of the desktop app was found automatically. This check can miss older history, so that does not mean none was saved.",
+                      })}
+                    </Text>
+                    <TouchableOpacity onPress={recheckRecovery} disabled={recheckBusy}>
+                      <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
+                        {t("historyRecoveryCheckAgain", { defaultValue: "Check again" })}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
               </View>
             )
+          ) : groupsError && groupsArray.length === 0 ? (
+            // The groups could not be read. That is NOT "no groups": say so and offer a retry. Nothing
+            // was deleted (see database.ts for the one-off preparation that can delay groups).
+            <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
+              <Text style={{ color: "#262F40", fontSize: 16, fontWeight: "600", textAlign: "center" }}>
+                {groupsError === "unavailable"
+                  ? t("historyGroupsUnavailable", {
+                      defaultValue:
+                        "Groups are temporarily unavailable on this device. Your reports and groups have not been deleted.",
+                    })
+                  : t("historyGroupLoadFailed", {
+                      defaultValue: "This group could not be loaded right now. Nothing has been deleted.",
+                    })}
+              </Text>
+              <TouchableOpacity onPress={() => GetAllGroupsAvailable()} style={{ padding: 10 }}>
+                <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>{t("retryLabel")}</Text>
+              </TouchableOpacity>
+            </View>
           ) : groupsArray.length ? (
             groupsArray.map((val, index) => (
               <TouchableOpacity
@@ -1366,11 +1845,28 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                 <Button
                   title="Hs_save"
                   style={{ padding: 10 }}
-                  onPress={() => {
-                    addReportsToGroup(
-                      selectedGroupIdsToAddReport,
-                      selectedReportIds
-                    );
+                  onPress={async () => {
+                    if (!selectedGroupIdsToAddReport) return;
+                    try {
+                      // Only this account's own reports, into this account's own group.
+                      await addReportsToGroup(
+                        selectedGroupIdsToAddReport,
+                        selectedReportIds
+                      );
+                    } catch (error) {
+                      console.error("Failed to add the reports to the group:", error);
+                      notify(
+                        t("errorTitle"),
+                        groupActionErrorText(
+                          error,
+                          t("historyGroupFailed", {
+                            defaultValue: "The group could not be updated. Nothing was deleted. Please try again.",
+                          })
+                        )
+                      );
+                      GetAllGroupsAvailable();
+                      return;
+                    }
                     Alert.alert(t("addedToGroup"), "", [
                       {
                         text: t("Fs_Close"),
@@ -1379,6 +1875,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                       },
                     ]);
                     // alert("Added to the group");
+                    GetAllGroupsAvailable();
                     setSelectedReportIds([]);
                     setIsGroupModalVisible(false);
                     setNewGroupName("");

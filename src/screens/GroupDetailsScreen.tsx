@@ -29,6 +29,9 @@ import { HealthReport } from "../components/utils/types";
 import CheckBox from "../components/checkbox";
 import { useTranslation } from "react-i18next";
 import { flipIcon, forwardIcon } from "../components/utils/rtl";
+import { isReportStorageError } from "../components/utils/historyStorage";
+import { notify } from "../components/utils/notify";
+import { useAuth } from "../context/authContext";
 
 const dummyArray = [
   {
@@ -109,6 +112,20 @@ const GroupDetailsScreen: React.FC<NavigationProps> = () => {
   console.log(route.params.groupId, "g ID");
   const groupId = route.params.groupId;
   const [reportsArray, setReportsArray] = React.useState([]);
+  // "loading" until a read finishes; "ready" only for data read for the CURRENT account;
+  // "error" when the read failed. A failed read never leaves the previous list on screen.
+  // "unavailable": this account may not open this group. "groups-unavailable": groups cannot be
+  // read on this device right now (the local database is still being prepared); nothing was deleted.
+  const [groupStatus, setGroupStatus] = React.useState<
+    "loading" | "ready" | "error" | "unavailable" | "groups-unavailable"
+  >("loading");
+  const { user } = useAuth();
+  const ownerKey = user?.id ?? "guest";
+  const ownerKeyRef = React.useRef(ownerKey);
+  ownerKeyRef.current = ownerKey;
+  // Bumped on every new read and on every account change; a read only applies its result if it is
+  // still the latest, so a slow read for another account or an older filter cannot repaint.
+  const readGenerationRef = React.useRef(0);
   const [filterName, setFilterName] = React.useState("");
   const [filterGender, setFilterGender] = React.useState("");
   const [fromDate, setFromDate] = React.useState<Date | null>(null);
@@ -128,11 +145,47 @@ const [isModalVisible, setModalVisible] = React.useState(false);
 
   
   const getReportsOfAGroup = async () => {
-    const res = await getReportsByGroup(groupId, filters);
-    console.log(res, "check getReportsOfAGroup");
+    const generation = ++readGenerationRef.current;
+    const startedFor = ownerKeyRef.current;
+    try {
+      const res = await getReportsByGroup(groupId, filters);
+      // Superseded (a newer read started, or the account changed): these results are not for now.
+      if (generation !== readGenerationRef.current || startedFor !== ownerKeyRef.current) return;
+      console.log(res, "check getReportsOfAGroup");
 
-    setReportsArray(res);
+      setReportsArray(res);
+      setGroupStatus("ready");
+    } catch (error) {
+      if (generation !== readGenerationRef.current || startedFor !== ownerKeyRef.current) return;
+      console.warn("Failed to load the group's reports:", error);
+      // A failed read must NOT keep showing what was loaded before: that data may belong to another
+      // account (or to a group this account can no longer open). Clear it and say what happened.
+      setReportsArray([]);
+      setSelectedReportIds([]);
+      setGroupStatus(
+        isReportStorageError(error) && error.code === "not-allowed"
+          ? "unavailable"
+          : isReportStorageError(error) && error.code === "migration-failed"
+          ? "groups-unavailable"
+          : "error"
+      );
+    }
   };
+
+  // A different account (or sign-out / sign-in) is now the owner: drop the previous account's
+  // reports from memory IMMEDIATELY, before anything new has loaded, then read again. Whether this
+  // account may open the group is decided by the storage layer (a group of another account is refused).
+  const lastOwnerKeyRef = React.useRef(ownerKey);
+  React.useEffect(() => {
+    if (lastOwnerKeyRef.current === ownerKey) return;
+    lastOwnerKeyRef.current = ownerKey;
+    readGenerationRef.current += 1; // anything still in flight is for the previous account
+    setReportsArray([]);
+    setSelectedReportIds([]);
+    setIsSelectAll(false);
+    setGroupStatus("loading");
+    getReportsOfAGroup();
+  }, [ownerKey]);
   // React.useEffect(() => {
   //   getReportsOfAGroup();
   // }, [groupId, filterName, filterGender, fromDate, toDate]);
@@ -172,22 +225,36 @@ const [isModalVisible, setModalVisible] = React.useState(false);
     });
   };
 
+    // Removes reports from the group (only this account's own reports, from this account's own
+    // group; anything else is refused by the storage layer). The list is then re-read, so the screen
+    // shows what is actually stored rather than what was hoped for.
+    const removeFromGroup = async (ids: string[]) => {
+      try {
+        await deleteReportsFromGroup(groupId, ids);
+      } catch (error) {
+        console.error("Failed to remove the reports from the group:", error);
+        notify(
+          t("errorTitle"),
+          isReportStorageError(error) && error.code === "migration-failed"
+            ? t("historyGroupsUnavailable", {
+                defaultValue:
+                  "Groups are temporarily unavailable on this device. Your reports and groups have not been deleted.",
+              })
+            : t("historyGroupFailed", {
+                defaultValue: "The group could not be updated. Nothing was deleted. Please try again.",
+              })
+        );
+      } finally {
+        setSelectedReportIds([]);
+        setIsSelectAll(false);
+        getReportsOfAGroup();
+      }
+    };
     const deleteItemByArrayOfId = (ArrayId: any) => {
-      deleteReportsFromGroup(groupId,ArrayId);
-      const updatedArray = reportsArray.filter((item) => !ArrayId.includes(item.id));
-      // const updatedArray = reportsArray.filter((item) => item.id !== id);
-      // setReports(updatedArray);
-      setReportsArray(updatedArray);
-      setSelectedReportIds([]);
-      // setIsDeleted(true);
-      setIsSelectAll(false);
+      removeFromGroup(ArrayId);
     };
     const deleteItemById = (id: any) => {
-      deleteReportsFromGroup(groupId,[id]);
-      const updatedArray = reportsArray.filter((item) => item.id !== id);
-      // setReports(updatedArray);
-      setReportsArray(updatedArray);
-      // setIsDeleted(true);
+      removeFromGroup([id]);
     };
     const isSelected = (reportId: string) => selectedReportIds.includes(reportId);
 
@@ -370,6 +437,35 @@ const [isModalVisible, setModalVisible] = React.useState(false);
       )}
       <ScrollView>
         <View style={{ flexDirection: "column", justifyContent: "center" }}>
+          {groupStatus === "error" || groupStatus === "unavailable" || groupStatus === "groups-unavailable" ? (
+            // A failed read is NOT an empty group, and nothing from an earlier read is shown.
+            <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
+              <Text style={{ color: "#262F40", fontSize: 16, fontWeight: "600", textAlign: "center" }}>
+                {groupStatus === "unavailable"
+                  ? t("historyGroupUnavailable", {
+                      defaultValue: "This group is not available to the account you are signed in with.",
+                    })
+                  : groupStatus === "groups-unavailable"
+                  ? t("historyGroupsUnavailable", {
+                      defaultValue:
+                        "Groups are temporarily unavailable on this device. Your reports and groups have not been deleted.",
+                    })
+                  : t("historyGroupLoadFailed", {
+                      defaultValue: "This group could not be loaded right now. Nothing has been deleted.",
+                    })}
+              </Text>
+              <TouchableOpacity
+                onPress={() => (groupStatus === "unavailable" ? navigation.goBack() : getReportsOfAGroup())}
+                style={{ padding: 10 }}
+              >
+                <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
+                  {groupStatus === "unavailable" ? t("back") : t("retryLabel")}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : groupStatus === "loading" && reportsArray.length === 0 ? (
+            <Text style={{ color: "#92979f", textAlign: "center", paddingVertical: 40 }}>{t("loading")}</Text>
+          ) : null}
           {reportsArray.map((val, index) => {
             const reportDetails = JSON.parse(val.report_data);
             const answersArray = JSON.parse(val.answers);

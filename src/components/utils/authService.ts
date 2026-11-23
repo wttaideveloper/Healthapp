@@ -470,8 +470,10 @@ const mockResetPassword = async ({ email, otp, newPassword }: ResetPasswordInput
 };
 
 const mockMe = async (token: string): Promise<AuthUser> => {
+  // 401 is how the real backend rejects a credential, and the only answer that ends a stored
+  // session (see authValidation.ts); the mock mirrors it.
   if (!token.startsWith("mock_token_")) {
-    throw new Error("Invalid session");
+    throw new ApiError("Invalid session", { status: 401 });
   }
 
   const userId = token.replace("mock_token_", "");
@@ -479,7 +481,7 @@ const mockMe = async (token: string): Promise<AuthUser> => {
   const user = users.find((u) => u.id === userId);
 
   if (!user) {
-    throw new Error("Session expired");
+    throw new ApiError("Session expired", { status: 401 });
   }
 
   return toAuthUser(user);
@@ -643,7 +645,10 @@ export const authService = {
 
     if (!user) {
       console.error("[Auth] Unrecognized /auth/me response shape:", payload);
-      throw new Error("Invalid user response from server");
+      // A 200 that is not a user (a captive portal or proxy page, an empty or changed body). That
+      // tells us nothing about whether the session is valid, so it is an inconclusive response and
+      // never a reason to end the session.
+      throw new ApiError("The server returned an unexpected response.", { isInvalidResponse: true });
     }
 
     return user;

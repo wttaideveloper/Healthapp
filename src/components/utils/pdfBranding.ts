@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument, PDFPage, StandardFonts, rgb } from "pdf-lib";
 
 // Shared by the native (PrintScreen.tsx) and web (PrintScreen.web.tsx) printable-form
 // flows so branding behaves identically. Only imports pdf-lib, so it is unit-testable
@@ -20,8 +20,65 @@ export type BrandingResult = {
   bytes: Uint8Array;
   /** A logo was supplied but could not be embedded (not a valid PNG/JPG). */
   logoFailed: boolean;
-  /** Some contact characters can't be encoded by the built-in font and were dropped. */
+  /**
+   * Some contact characters could not be drawn and were dropped. Only happens when the text
+   * needs characters the built-in font lacks AND no contact-line renderer was supplied (or it
+   * failed); with a working renderer, any script is drawn and this stays false.
+   */
   contactCharsDropped: boolean;
+};
+
+/**
+ * A rendered line of contact text, ready to be placed on the page. The renderer is supplied
+ * by the platform (it needs a real text engine, which pdf-lib's built-in Helvetica is not):
+ *  - "png": raster image (web/Electron canvas)
+ *  - "pdf": single-page vector PDF (native, via expo-print)
+ */
+export type ContactOverlay = {
+  kind: "png" | "pdf";
+  bytes: Uint8Array;
+};
+
+export type ContactLineRenderOptions = {
+  /** Width of the area the text may use, in PDF points. */
+  widthPt: number;
+  /** Height of that area (two lines), in PDF points. */
+  heightPt: number;
+  fontSizePt: number;
+  lineHeightPt: number;
+  /** Base direction detected from the text itself. */
+  direction: "ltr" | "rtl";
+};
+
+/** Renders `text` with the platform's own fonts, shaping and bidi. Return null when unable. */
+export type ContactLineRenderer = (
+  text: string,
+  options: ContactLineRenderOptions
+) => Promise<ContactOverlay | null>;
+
+export type BrandingOptions = {
+  /**
+   * Used only when the contact text contains characters Helvetica cannot encode (for example
+   * Turkish ş/ğ/İ, or any Arabic, Hebrew, Indic or CJK text). Without it those characters are
+   * dropped, as before.
+   */
+  renderContactLine?: ContactLineRenderer;
+};
+
+const RTL_CHAR = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
+// A character that starts a left-to-right run: Latin, Greek, Cyrillic, Indic, SE Asian, CJK, ...
+const LTR_LETTER = /[A-Za-zÀ-ɏͰ-֏ऀ-῿぀-퟿]/;
+
+/**
+ * Base direction of a string = direction of its first strongly-directional character
+ * (the usual "auto" rule), defaulting to left-to-right.
+ */
+export const detectTextDirection = (text: string): "ltr" | "rtl" => {
+  for (const ch of text) {
+    if (RTL_CHAR.test(ch)) return "rtl";
+    if (LTR_LETTER.test(ch)) return "ltr";
+  }
+  return "ltr";
 };
 
 const isPng = (src: PdfSource): boolean => {
@@ -45,9 +102,50 @@ export const stripDataUrlPrefix = (value: string): string => {
   return match ? value.slice(match[0].length) : value;
 };
 
+// Geometry of the contact line on the first page (same as the original drawText call).
+const CONTACT_X = 70;
+const CONTACT_WIDTH = 430;
+const CONTACT_FONT_SIZE = 10;
+const CONTACT_LINE_HEIGHT = 12;
+const CONTACT_MAX_LINES = 2;
+
+/** Draws the contact line through the platform renderer. Returns false if it could not. */
+const drawContactOverlay = async (
+  pdfDoc: PDFDocument,
+  page: PDFPage,
+  text: string,
+  render: ContactLineRenderer
+): Promise<boolean> => {
+  try {
+    const heightPt = CONTACT_LINE_HEIGHT * CONTACT_MAX_LINES;
+    const overlay = await render(text, {
+      widthPt: CONTACT_WIDTH,
+      heightPt,
+      fontSizePt: CONTACT_FONT_SIZE,
+      lineHeightPt: CONTACT_LINE_HEIGHT,
+      direction: detectTextDirection(text),
+    });
+    if (!overlay || !overlay.bytes || overlay.bytes.length === 0) return false;
+
+    // The first line's baseline lands at about y = 15, like the Helvetica version.
+    const box = { x: CONTACT_X, y: 1, width: CONTACT_WIDTH, height: heightPt };
+    if (overlay.kind === "png") {
+      page.drawImage(await pdfDoc.embedPng(overlay.bytes), box);
+    } else {
+      const [embedded] = await pdfDoc.embedPdf(overlay.bytes, [0]);
+      page.drawPage(embedded, box);
+    }
+    return true;
+  } catch (error) {
+    console.warn("Contact-line renderer failed, falling back to the built-in font:", error);
+    return false;
+  }
+};
+
 export const brandTemplatePdf = async (
   template: PdfSource,
-  branding: BrandingInput
+  branding: BrandingInput,
+  options: BrandingOptions = {}
 ): Promise<BrandingResult> => {
   const pdfDoc = await PDFDocument.load(template as any);
   const firstPage = pdfDoc.getPages()[0];
@@ -92,7 +190,21 @@ export const brandTemplatePdf = async (
       }
     }
     line = line.trim();
-    if (line) {
+
+    // Text Helvetica cannot encode (Turkish ş/ğ/İ, Arabic, Hebrew, Indic, CJK, ...): let the
+    // platform render it with real fonts instead of dropping characters.
+    let drawnByRenderer = false;
+    if (contactCharsDropped && options.renderContactLine) {
+      drawnByRenderer = await drawContactOverlay(
+        pdfDoc,
+        firstPage,
+        rawLine,
+        options.renderContactLine
+      );
+      if (drawnByRenderer) contactCharsDropped = false;
+    }
+
+    if (line && !drawnByRenderer) {
       firstPage.drawText(line, {
         x: 70,
         y: 15,

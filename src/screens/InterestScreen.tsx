@@ -33,6 +33,8 @@ import { LinearGradient } from "expo-linear-gradient";
 import CheckBox from "../components/checkbox";
 import CustomInput from "../components/CustomInput";
 import { addReport } from "../components/utils/reportService";
+import { getCurrentOwnerId, isReportStorageError } from "../components/utils/historyStorage";
+import { notify } from "../components/utils/notify";
 import { useTranslation } from "react-i18next";
 import { useSubscription } from "../context/subScriptionContext";
 import { isValidName } from "../components/utils/validation";
@@ -189,10 +191,16 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   console.log(route?.params?.reportData.height,"height");
   console.log(route?.params?.reportData.weight,"weight");
   
-  const saveReport = async (healthAge: any,potentialAge:any) => {
+  // Persists the report and tells the user when that fails. Returns whether it was saved. It is
+  // awaited before leaving this screen, so History can show the new report straight away and a
+  // failure is never silent.
+  const saveReport = async (healthAge: any,potentialAge:any): Promise<boolean> => {
     try {
+      // The signed-in account (or the guest). This used to be the hardcoded string "user", which
+      // attached every report on the device to nobody in particular.
+      const ownerId = await getCurrentOwnerId();
       const reportId = await addReport(
-        "user", // Provide a valid user ID
+        ownerId,
         route?.params?.reportData?.name ?? "Unknown",
         "", // Email is not collected on this screen (not required for the Health Age flow); user_email column allows empty string.
         "Report",
@@ -221,12 +229,41 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
         }
       );
       console.log("Report added with ID:", reportId);
+      return true;
     } catch (error) {
       console.error("Error saving report:", error);
+      // The report itself is still shown; only its History entry is missing, and the user must
+      // be told rather than discovering an empty History later. (English fallback text until the
+      // translations are added.)
+      notify(
+        t("errorTitle"),
+        isReportStorageError(error) && error.code === "unreadable"
+          ? t("reportSaveUnreadable", {
+              defaultValue:
+                "Your saved History could not be read, so this report was not added to it. Your existing reports have not been changed.",
+            })
+          : t("reportSaveFailed", {
+              defaultValue:
+                "This report could not be saved to History on this device. You can still view it now, but it will not appear in History.",
+            })
+      );
+      return false;
     }
   };
 
+  // One calculation at a time: a double tap on "Next" used to run this twice and save twice.
+  const calculatingRef = React.useRef(false);
   const handleCalculate = async () => {
+    if (calculatingRef.current) return;
+    calculatingRef.current = true;
+    try {
+      await calculateAndSave();
+    } finally {
+      calculatingRef.current = false;
+    }
+  };
+
+  const calculateAndSave = async () => {
     const limitStatus = await getDailyLimitStatus(Boolean(isSubscribed));
     if (!limitStatus.allowed && limitStatus.countUnavailable) {
       Alert.alert(t("Error"), t("dailyLimitCheckFailed"));
@@ -262,7 +299,8 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
       );
       console.log(calculatedHealthAge, "health age");
       console.log(calculatePotentialAge, "potential age");
-      saveReport(calculatedHealthAge,calculatePotentialAge);
+      // Persist BEFORE navigating away (not fire-and-forget), so History has the report.
+      await saveReport(calculatedHealthAge,calculatePotentialAge);
       setHealthAge(calculatedHealthAge);
       setPotentialAge(calculatePotentialAge);
       setValue({

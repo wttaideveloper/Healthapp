@@ -1,12 +1,10 @@
 import { DrawerScreenProps } from "@react-navigation/drawer";
-import * as FileSystem from "expo-file-system";
 import React from "react";
 import {
   Alert,
   BackHandler,
   Image,
   Linking,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,17 +21,26 @@ import { DrawerParamList } from "../navigation/DrawerNavigator";
 // import RNFS from "react-native-fs";
 // import Share from "react-native-share";
 import { LinearGradient } from "expo-linear-gradient";
-import * as Print from "expo-print";
-import * as Sharing from "expo-sharing";
 import { useTranslation } from "react-i18next";
 import { calculateBMIValues } from "../components/utils/BmiCalculation";
 import { CommonActions, useFocusEffect } from "@react-navigation/native";
 import { previousRouteName, REPORT_RETURN_ROUTES } from "../components/utils/navigationBack";
-import { useAuth } from "../context/authContext";
-import { getApiRoot } from "../components/utils/api";
+import { notify } from "../components/utils/notify";
+import { isRTL } from "../components/utils/rtl";
+import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
+import {
+  buildReportPdfFileName,
+  buildSavedFileLabels,
+  escapeHtml,
+  isReportPdfError,
+} from "../components/utils/reportPdfShared";
 import { deleteReports } from "../components/utils/reportService";
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
-import { CORE_MEDICAL_SOURCES, REPORT_SOURCE_BY_TOPIC } from "../components/utils/medicalSources";
+import {
+  CORE_MEDICAL_SOURCES,
+  getLocalizedSource,
+  REPORT_SOURCE_BY_TOPIC,
+} from "../components/utils/medicalSources";
 
 type ReportScreenProps = DrawerScreenProps<DrawerParamList, "ReportScreen">;
 
@@ -43,8 +50,6 @@ type HealthTip = {
   description: string;
   citations_link: string;
 }
-
-const REPORT_PDF_PATH = process.env.EXPO_PUBLIC_REPORT_PDF_PATH ?? "/reports/pdf";
 
 const healthTips = [
   {
@@ -130,8 +135,7 @@ const healthTips = [
   },
 ];
 const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
-  const { t } = useTranslation();
-  const { accessToken } = useAuth();
+  const { t, i18n } = useTranslation();
   const goHomeFromReport = React.useCallback(() => {
     // Always close report to Home to avoid returning to Interests and re-submitting.
     navigation.dispatch(
@@ -153,83 +157,11 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     goHomeFromReport();
   }, [navigation, goHomeFromReport]);
 
-  const getHtmlToPdf = React.useCallback(() => {
-    if (Platform.OS === "web") {
-      return null;
-    }
+  // Report PDF export state. The ref is the real re-entrancy guard (it changes synchronously,
+  // so a fast double tap cannot start two exports); the state only drives the buttons' look.
+  const [pdfAction, setPdfAction] = React.useState<"save" | "share" | null>(null);
+  const pdfExportLockRef = React.useRef(false);
 
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const mod = require("react-native-html-to-pdf");
-      return (mod?.default ?? mod) as {
-        convert: (options: any) => Promise<{ filePath?: string | null }>;
-      };
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const writeAndroidPdfWithPicker = async (sourcePath: string, fileName: string) => {
-    const permissions = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-
-    if (!permissions.granted) {
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(sourcePath, {
-          mimeType: "application/pdf",
-          dialogTitle: "Save Health Report",
-          UTI: "com.adobe.pdf",
-        });
-      }
-      return;
-    }
-
-    const base64Pdf = await FileSystem.readAsStringAsync(sourcePath, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-    const destinationUri = await FileSystem.StorageAccessFramework.createFileAsync(
-      permissions.directoryUri,
-      fileName,
-      "application/pdf"
-    );
-
-    await FileSystem.writeAsStringAsync(destinationUri, base64Pdf, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-    Alert.alert(t("success"), t("pdfSavedSuccessfully"));
-  };
-
-  const createReportPdfFile = React.useCallback(async (htmlContent: string, fileName: string) => {
-    if (Platform.OS === "web") {
-      return null;
-    }
-
-    try {
-      const printed = await Print.printToFileAsync({
-        html: htmlContent,
-        base64: false,
-      });
-      return printed.uri;
-    } catch (error) {
-      console.warn("expo-print PDF generation failed, trying native HTML-to-PDF:", error);
-    }
-
-    const htmlToPdf = getHtmlToPdf();
-    if (!htmlToPdf) {
-      throw new Error("PDF export is not supported on this device.");
-    }
-
-    const pdf = await htmlToPdf.convert({
-      html: htmlContent,
-      fileName: fileName.replace(/\.pdf$/i, ""),
-      directory: "Documents",
-    });
-
-    if (!pdf.filePath) {
-      throw new Error("PDF generation failed.");
-    }
-
-    return pdf.filePath;
-  }, [getHtmlToPdf]);
   const openExternalUrl = async (url: string) => {
     try {
       const supported = await Linking.canOpenURL(url);
@@ -265,10 +197,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
       .join(" ")
     : "NA";
-  const safePdfName = React.useMemo(
-    () => `${userName.replace(/[^a-z0-9_-]+/gi, "_") || "Health"}_health_Report.pdf`,
-    [userName]
-  );
+  const safePdfName = React.useMemo(() => buildReportPdfFileName(userName), [userName]);
   // const totalScore = route?.params?.totalScore || "NA";
   const userGender = route?.params?.reportData?.gender;
 
@@ -404,7 +333,16 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
 
   console.log(recommendations, "final recommendations");
 
+  // Language metadata for the generated report PDF. `lang` lets the PDF engine choose the right
+  // script variant and font (Urdu vs Arabic naskh, Japanese vs Chinese Han glyphs, ...), and
+  // `dir` flips the layout and text alignment for Arabic, Hebrew, Urdu and Persian. Fonts come
+  // from the operating system (iOS, macOS and Windows all ship fonts for these scripts); the
+  // HTML is not allowed to embed font files, so a device missing a script's font cannot show it.
+  const reportLanguage = (i18n.language || "en").toLowerCase().split("-")[0].replace(/[^a-z]/g, "") || "en";
+  const reportDirection = isRTL(reportLanguage) ? "rtl" : "ltr";
+
   // Function to download as PDF
+  // Source URLs are always left-to-right; `dir="ltr"` + isolate keeps them intact inside RTL text.
   const generateRecommendationsHTML = recommendations
     .map(
       (rec) => `
@@ -414,25 +352,26 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       </div>
       <div>
         <strong>${t(rec.title)}</strong><br>${t(rec.description)}
-        <br><span style="font-size:12px;color:#3E5964;">${t("Rs_Source")}: </span><a href="${rec.citations_link}" style="font-size:12px;color:#0B9FD5;">${rec.citations_link}</a>
+        <br><span style="font-size:12px;color:#3E5964;">${t("Rs_Source")}: </span><a href="${rec.citations_link}" dir="ltr" style="font-size:12px;color:#0B9FD5;unicode-bidi:isolate;">${rec.citations_link}</a>
       </div>
     </div>
   `
     )
     .join("");
 
-  const generateCoreSourcesHTML = CORE_MEDICAL_SOURCES.map(
-    (source) => `
+  const generateCoreSourcesHTML = CORE_MEDICAL_SOURCES.map((rawSource) => {
+    const source = getLocalizedSource(rawSource, t);
+    return `
       <li>
-        <strong>${source.title}</strong><br>
-        ${source.description}<br>
-        <a href="${source.url}" style="font-size:12px;color:#0B9FD5;">${source.url}</a>
+        <strong>${escapeHtml(source.title)}</strong><br>
+        ${escapeHtml(source.description)}<br>
+        <a href="${source.url}" dir="ltr" style="font-size:12px;color:#0B9FD5;unicode-bidi:isolate;">${source.url}</a>
       </li>
-    `
-  ).join("");
+    `;
+  }).join("");
 
   const reportHtml = `
-    <html lang="en">
+    <html lang="${reportLanguage}" dir="${reportDirection}">
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -566,25 +505,39 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
             .sources li {
               margin-bottom: 8px;
             }
+            /* Right-to-left reports (Arabic, Hebrew, Urdu, Persian). The root dir already flips the
+               flex rows, list bullets and text alignment; only the physical icon spacing needs a
+               mirror. These rules do not apply to left-to-right languages. */
+            html[dir="rtl"] .check-icon {
+                margin-right: 0;
+                margin-left: 10px;
+            }
+            /* Urdu is normally set in Nastaliq, which needs taller lines to avoid clipping. */
+            html[lang="ur"] * {
+                font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Geeza Pro", Arial, sans-serif;
+            }
+            html[lang="ur"] body {
+                line-height: 2;
+            }
         </style>
     </head>
     <body>
       <div class="container">
-        <div class="header"><p class="text-p">${t("Rs_CustomizedReport")}</p><br><strong>${userName}</strong>
+        <div class="header"><p class="text-p">${t("Rs_CustomizedReport")}</p><br><strong>${escapeHtml(userName)}</strong>
           <div class="separator"></div>
           <div class="user-info">
-            <div><p class="text-p">${t("gender")}: </p><br><strong>${userGender}</strong></div>
-            <div><p class="text-p">${t("age")}: </p><br><strong>${userAge}</strong></div>
-            <div><p class="text-p">${t("height")}: </p><br><strong>${userHeight}</strong></div>
-            <div><p class="text-p">${t("weight")}: </p><br><strong>${userWeight}</strong></div>
+            <div><p class="text-p">${t("gender")}: </p><br><strong>${escapeHtml(userGender ?? "NA")}</strong></div>
+            <div><p class="text-p">${t("age")}: </p><br><strong>${escapeHtml(userAge)}</strong></div>
+            <div><p class="text-p">${t("height")}: </p><br><strong>${escapeHtml(userHeight)}</strong></div>
+            <div><p class="text-p">${t("weight")}: </p><br><strong>${escapeHtml(userWeight)}</strong></div>
           </div>
         </div>
         <div class="health-age">
-          <p>${t("Rs_YourHealthAge")} <strong>${healthAge}</strong> vs ${t("Rs_YourActualAge")} <strong>${userAge}</strong></p>
+          <p>${t("Rs_YourHealthAge")} <strong>${escapeHtml(healthAge)}</strong> ${t("Rs_Versus", { defaultValue: "vs" })} ${t("Rs_YourActualAge")} <strong>${escapeHtml(userAge)}</strong></p>
           <div class="age-numbers">
-            <div class="age-box">${userAge} <br><p class="text-p">${t("Rs_CurrentAge")}</p></div>
-            <div class="age-box">${healthAge} <br><p class="text-p">${t("Rs_HealthAge")}</p></div>
-            <div class="age-box">${potentialAge} <br><p class="text-p">${t("Rs_PotentialAge")}</p></div>
+            <div class="age-box">${escapeHtml(userAge)} <br><p class="text-p">${t("Rs_CurrentAge")}</p></div>
+            <div class="age-box">${escapeHtml(healthAge)} <br><p class="text-p">${t("Rs_HealthAge")}</p></div>
+            <div class="age-box">${escapeHtml(potentialAge)} <br><p class="text-p">${t("Rs_PotentialAge")}</p></div>
           </div>
         </div>
         <p style="margin-top: 15px; font-size: 13px;">${t("Rs_HealthyHabitsParagraph")}</p>
@@ -607,143 +560,71 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
 
   console.log(route.params.reportData.heightValue, "height value in report screen");
 
-  const SharePDF = async () => {
-    const htmlContent = reportHtml;
-
-    try {
-      if (Platform.OS === "web") {
-        await shareOrDownloadPdfWeb(htmlContent, safePdfName);
-        return;
-      }
-
-      const pdfPath = await createReportPdfFile(htmlContent, safePdfName);
-
-      if (pdfPath && await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(pdfPath, {
-          mimeType: "application/pdf",
-          dialogTitle: "Share Health Report",
-          UTI: "com.adobe.pdf",
-        });
-      } else {
-        Alert.alert(t("Error"), "Sharing is not available on this device.");
-      }
-    } catch (error) {
-      console.error("Error generating or sharing PDF:", error);
-      Alert.alert(t("Error"), "Failed to share PDF");
+  // Text for a failed export. The detail comes from ReportPdfError and says what actually went
+  // wrong; the headline reuses the existing translated string where one exists.
+  const describePdfFailure = (action: "save" | "share", error: unknown): string => {
+    if (isReportPdfError(error) && error.code === "popup-blocked") {
+      return `${t("popupBlocked")}\n\n${t("popupBlockedDesc")}`;
     }
+    const headline =
+      action === "share"
+        ? t("failedToSharePdf", { defaultValue: "Failed to share PDF" })
+        : t("failedToDownloadPdf");
+    return isReportPdfError(error) ? `${headline}\n\n${error.message}` : headline;
   };
 
-  const downloadPDF = async () => {
-    const htmlContent = reportHtml;
+  // Single entry point for Save PDF and Share Report. It serves reports opened straight from the
+  // assessment flow and reports opened from History (History's "View" navigates to this screen).
+  // All platform work lives in utils/reportPdf.ts (iOS/Android) and reportPdf.web.ts (Electron/web).
+  const runPdfExport = async (action: "save" | "share") => {
+    if (pdfExportLockRef.current) return;
+    pdfExportLockRef.current = true;
+    setPdfAction(action);
 
-    try {
-      if (Platform.OS === "web") {
-        await downloadPdfWeb(htmlContent, safePdfName);
-        return;
-      }
-
-      const pdfPath = await createReportPdfFile(htmlContent, safePdfName);
-      if (!pdfPath) {
-        throw new Error("PDF generation failed.");
-      }
-
-      if (Platform.OS === "android") {
-        await writeAndroidPdfWithPicker(pdfPath, safePdfName);
-      } else {
-        await Sharing.shareAsync(pdfPath, {
-          mimeType: "application/pdf",
-          dialogTitle: "Share Health Report",
-          UTI: "com.adobe.pdf",
-        });
-      }
-    } catch (error) {
-      console.error("Error downloading PDF:", error);
-      Alert.alert(t("errorTitle"), t("failedToDownloadPdf"));
-    }
-  };
-
-  const renderPdfBlobWeb = async (html: string, fileName: string): Promise<Blob | null> => {
-    const API_BASE_URL = getApiRoot();
-    if (API_BASE_URL) {
-      try {
-        const resp = await fetch(`${API_BASE_URL}${REPORT_PDF_PATH}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-          },
-          body: JSON.stringify({ html, fileName }),
-        });
-
-        if (!resp.ok) {
-          throw new Error(`PDF render failed: ${resp.status}`);
-        }
-
-        const ab = await resp.arrayBuffer();
-        return new Blob([ab], { type: "application/pdf" });
-      } catch (error) {
-        console.warn("Backend PDF render failed, falling back to print:", error);
-      }
-    }
-
-    return null;
-  };
-
-  const printHtmlWeb = (html: string) => {
-    const w = window.open("", "_blank");
-    if (!w) {
-      Alert.alert(t("popupBlocked"), t("popupBlockedDesc"));
-      return;
-    }
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    w.print();
-  };
-
-  const downloadPdfWeb = async (html: string, fileName: string) => {
-    // Preferred: backend renders HTML to PDF.
-    // Fallback: open browser print dialog (user can "Save as PDF").
-    const blob = await renderPdfBlobWeb(html, fileName);
-    if (!blob) {
-      printHtmlWeb(html);
-      return;
-    }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const shareOrDownloadPdfWeb = async (html: string, fileName: string) => {
-    const blob = await renderPdfBlobWeb(html, fileName);
-    if (!blob) {
-      printHtmlWeb(html);
-      return;
-    }
-
-    const file = new File([blob], fileName, { type: "application/pdf" });
-    const nav = navigator as Navigator & {
-      canShare?: (data: { files?: File[] }) => boolean;
-      share?: (data: { files?: File[]; title?: string }) => Promise<void>;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      pdfExportLockRef.current = false;
+      setPdfAction(null);
     };
 
-    if (nav.canShare?.({ files: [file] }) && nav.share) {
-      await nav.share({ files: [file], title: t("healthReport") });
-      return;
+    try {
+      const exportReport = action === "save" ? saveReportPdf : shareReportPdf;
+      const outcome = await exportReport(
+        {
+          html: reportHtml,
+          fileName: safePdfName,
+          title: t("healthReport"),
+          // Desktop only: text for its native "saved" confirmation (file name, folder, Show in Finder).
+          savedLabels: buildSavedFileLabels(t),
+        },
+        // iOS can leave the share-sheet promise pending forever (for example after "Save to
+        // Files" is cancelled), so unlock when the sheet is requested, not when it settles.
+        { onHandoff: release }
+      );
+      // On desktop the app has already confirmed the save itself ("confirmed"); otherwise
+      // (Android) show the message here.
+      if (outcome.status === "saved" && !outcome.confirmed) {
+        notify(
+          t("success"),
+          outcome.location
+            ? `${t("pdfSavedSuccessfully")}\n${outcome.location}`
+            : t("pdfSavedSuccessfully")
+        );
+      }
+      // "handed-off": the OS share/print UI owns the outcome and never reports it back.
+      // "cancelled": the user dismissed the Save dialog. Neither shows a success or error.
+    } catch (error) {
+      console.error(`Report PDF ${action} failed:`, error);
+      notify(t("errorTitle"), describePdfFailure(action, error));
+    } finally {
+      release();
     }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+
+  const downloadPDF = () => runPdfExport("save");
+  const SharePDF = () => runPdfExport("share");
 
   // Back handler is registered via useFocusEffect above.
   const handleDeleteCurrentReport = React.useCallback(() => {
@@ -886,7 +767,9 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           >
             <Font text={"Rs_YourHealthAge"}></Font>
             <Font text={" " + healthAge + " "}></Font>
-            <Font text={"VS "}></Font>
+            <Text style={{ fontFamily: "Poppins", fontSize: 16 }}>
+              {t("Rs_Versus", { defaultValue: "VS" }) + " "}
+            </Text>
             <Font text={"Rs_YourActualAge"}></Font>
             <Font text={" " + userAge}></Font>
           </View>
@@ -955,7 +838,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                     <TouchableOpacity
                       onPress={() => openExternalUrl(rec?.citations_link)}
                       style={styles.citationButton}
-                      accessibilityLabel="Citation information"
+                      accessibilityLabel={t("Rs_Source")}
                     >
                       <Text style={styles.citationIcon}>i</Text>
                     </TouchableOpacity>
@@ -977,17 +860,20 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
         </View>
         <View style={styles.sourcesCard}>
           <Text style={styles.sourcesTitle}>{t("Rs_MedicalSources")}</Text>
-          {CORE_MEDICAL_SOURCES.map((source) => (
-            <TouchableOpacity
-              key={source.url}
-              style={styles.sourceItem}
-              onPress={() => openExternalUrl(source.url)}
-            >
-              <Text style={styles.sourceTitle}>{source.title}</Text>
-              <Text style={styles.sourceDescription}>{source.description}</Text>
-              <Text style={styles.sourceUrl}>{source.url}</Text>
-            </TouchableOpacity>
-          ))}
+          {CORE_MEDICAL_SOURCES.map((rawSource) => {
+            const source = getLocalizedSource(rawSource, t);
+            return (
+              <TouchableOpacity
+                key={source.url}
+                style={styles.sourceItem}
+                onPress={() => openExternalUrl(source.url)}
+              >
+                <Text style={styles.sourceTitle}>{source.title}</Text>
+                <Text style={styles.sourceDescription}>{source.description}</Text>
+                <Text style={styles.sourceUrl}>{source.url}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
         <View style={styles.legalSection}>
           <Text style={styles.disclosureText}>{t("autoRenewableNote")}</Text>
@@ -1014,16 +900,18 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           // justifyContent: "space-between",
         }}
       >
+        {/* Button's `disabled` only changes its look; the real double-tap guard is pdfExportLockRef. */}
         <Button
           title="Rs_SavePdf"
           onPress={downloadPDF}
+          disabled={pdfAction !== null}
           style={{ padding: 10 }}
         ></Button>
 
         <Button
           title="Rs_ShareReport"
-          // onPress={()=> Platform.OS=="ios" ? SharePDFIOS() : SharePDF()}
-          onPress={() => SharePDF()}
+          onPress={SharePDF}
+          disabled={pdfAction !== null}
           style={{ padding: 10 }}
         ></Button>
       </View>

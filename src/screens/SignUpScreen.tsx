@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  ScrollView,
   Image,
   Platform,
   StyleSheet,
@@ -205,7 +206,11 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
     return (
       <View style={styles.webShell}>
         <View style={styles.webFrame}>
-          <View style={styles.webHero}>
+          <ScrollView
+            style={styles.webHeroPane}
+            contentContainerStyle={styles.webHero}
+            showsVerticalScrollIndicator={false}
+          >
             <View style={{ marginBottom: 16 }}>
               <BackButton fallback={{ name: "SignIn" }} />
             </View>
@@ -213,12 +218,18 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
             <Text style={styles.webHeroTitle}>{t("joinHealthAge")}</Text>
             <Text style={styles.webHeroText}>{t("signUpHeroDesc")}</Text>
             <Image source={icons.signup} style={styles.webHeroImage} />
-          </View>
+          </ScrollView>
           <KeyboardAvoidingView
             style={styles.webCardWrap}
             behavior={Platform.OS === "ios" ? "padding" : undefined}
           >
-            <View style={[styles.card, styles.webCard]}>{cardContent}</View>
+            <ScrollView
+              contentContainerStyle={styles.webCardScroll}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={[styles.card, styles.webCard]}>{cardContent}</View>
+            </ScrollView>
           </KeyboardAvoidingView>
         </View>
       </View>
@@ -227,36 +238,47 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.container, isNativeMobile ? styles.mobileContainer : null]}
+      style={styles.keyboardRoot}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View style={styles.mobileTopBackRow}>
-        <View style={styles.mobileTopBackInner}>
-          <BackButton fallback={{ name: "SignIn" }} />
-        </View>
-      </View>
-      <View
-        style={[
-          styles.card,
-          Platform.OS === "web" ? styles.webCompactCard : styles.mobileCard,
-        ]}
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, isNativeMobile ? styles.mobileScrollContent : null]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        {cardContent}
-      </View>
+        <View style={styles.mobileTopBackRow}>
+          <View style={styles.mobileTopBackInner}>
+            <BackButton fallback={{ name: "SignIn" }} />
+          </View>
+        </View>
+        <View
+          style={[
+            styles.card,
+            Platform.OS === "web" ? styles.webCompactCard : styles.mobileCard,
+          ]}
+        >
+          {cardContent}
+        </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  // The keyboard-avoiding root fills the screen; the form scrolls inside it, so every field and
+  // button stays reachable on short phones, with the keyboard open, and in small desktop windows.
+  keyboardRoot: {
     flex: 1,
     backgroundColor: "#FFFFFF",
-    justifyContent: "center",
-    paddingHorizontal: 20,
-    alignItems: "center",
   },
-  mobileContainer: {
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  mobileScrollContent: {
     paddingHorizontal: 24,
   },
   mobileTopBackRow: {
@@ -295,8 +317,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#DDE8F6",
   },
-  webHero: {
+  webHeroPane: {
     flex: 1,
+  },
+  webHero: {
+    flexGrow: 1,
     paddingHorizontal: 56,
     paddingVertical: 44,
     justifyContent: "center",
@@ -330,8 +355,12 @@ const styles = StyleSheet.create({
   webCardWrap: {
     width: "100%",
     maxWidth: 560,
+  },
+  webCardScroll: {
+    flexGrow: 1,
     justifyContent: "center",
     paddingHorizontal: 30,
+    paddingVertical: 16,
   },
   card: {
     backgroundColor: "#ffffff",

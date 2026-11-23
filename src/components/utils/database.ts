@@ -3,6 +3,158 @@ import * as SQLite from 'expo-sqlite';
 let db: SQLite.SQLiteDatabase | undefined;
 let dbInitPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
+// ---------------------------------------------------------------------------------------------
+// Schema change: groups gain a nullable `owner_id` (per-account groups, see historyStorage.ts).
+//
+// - ADDITIVE and IDEMPOTENT: it only runs `ALTER TABLE ... ADD COLUMN` when the column is missing,
+//   and adding a nullable column rewrites no rows. Existing groups, reports and report_groups links
+//   are preserved exactly as they are. No table is ever dropped, recreated or emptied.
+// - Existing groups get NO owner (NULL). Nothing here, or anywhere else, assigns them to an account:
+//   they stay "unassigned", are listed for nobody, and remain in the database.
+// - A fresh install creates the column directly in CREATE TABLE below, so a new user never migrates.
+// - BEFORE altering an existing database that holds data, a snapshot is taken (see
+//   snapshotBeforeMigration). If the snapshot cannot be made the migration is NOT applied.
+// - It runs on the device, when the app opens its database (and again, lazily, when a group
+//   operation finds it unfinished). It is never run by the build or by tooling.
+// - If it fails, the app keeps working for reports, and group operations fail closed with a clear
+//   error (ReportStorageError "migration-failed"), never by falling back to shared groups.
+// ---------------------------------------------------------------------------------------------
+
+type GroupOwnerMigrationState = {
+  ready: boolean;
+  /** Short description of the last failure, or null. For logs and support; not shown verbatim. */
+  lastError: string | null;
+  attempts: number;
+  lastAttemptAt: number;
+};
+
+const groupOwnerMigration: GroupOwnerMigrationState = {
+  ready: false,
+  lastError: null,
+  attempts: 0,
+  lastAttemptAt: 0,
+};
+let groupOwnerMigrationPromise: Promise<boolean> | null = null;
+
+// A failed attempt is retried by later group operations, but not in a tight loop.
+const MIGRATION_RETRY_MIN_INTERVAL_MS = 5_000;
+
+// Name of the snapshot database (same folder as health_reports.db). It is NEVER deleted or
+// overwritten once it is complete: it is the customer's pre-migration data.
+const PRE_MIGRATION_SNAPSHOT_NAME = 'health_reports_pre_group_owner.db';
+// Written (as PRAGMA user_version) into the snapshot only after it was copied and verified, so a
+// half-written snapshot from an interrupted attempt is never mistaken for a good one.
+const SNAPSHOT_COMPLETE_MARKER = 4201;
+
+/** Whether `groups.owner_id` exists. Group operations are only offered when it does. */
+export const isGroupOwnerColumnReady = (): boolean => groupOwnerMigration.ready;
+
+/** Why the last migration attempt failed (null when it has not failed). */
+export const getGroupOwnerMigrationError = (): string | null => groupOwnerMigration.lastError;
+
+const describeError = (error: unknown): string =>
+  error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200);
+
+/**
+ * Copies the whole database into a separate snapshot file using SQLite's online backup API, which
+ * reads a consistent view of the database INCLUDING anything still in the write-ahead log. (Copying
+ * `health_reports.db` as a plain file would miss committed pages that live only in the -wal file.)
+ *
+ * Skipped when there is nothing to protect (no reports and no groups): a new user's empty database
+ * needs no snapshot. A complete snapshot from an earlier attempt is kept as it is.
+ * Throws if the snapshot cannot be made or does not match, so the caller does not migrate.
+ */
+const snapshotBeforeMigration = async (database: SQLite.SQLiteDatabase): Promise<void> => {
+  const counts = await database.getFirstAsync<{ reports: number; groups: number }>(
+    'SELECT (SELECT COUNT(*) FROM "reports") AS reports, (SELECT COUNT(*) FROM "groups") AS groups'
+  );
+  if (!counts || (counts.reports === 0 && counts.groups === 0)) {
+    return;
+  }
+
+  let snapshot: SQLite.SQLiteDatabase | null = null;
+  try {
+    snapshot = await SQLite.openDatabaseAsync(PRE_MIGRATION_SNAPSHOT_NAME);
+
+    const existing = await snapshot.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    if (existing?.user_version === SNAPSHOT_COMPLETE_MARKER) {
+      return; // a verified snapshot from an earlier attempt already exists: keep it
+    }
+
+    // Any content here is OUR incomplete earlier snapshot, never the live database.
+    await SQLite.backupDatabaseAsync({ sourceDatabase: database, destDatabase: snapshot });
+
+    const copied = await snapshot.getFirstAsync<{ reports: number; groups: number }>(
+      'SELECT (SELECT COUNT(*) FROM "reports") AS reports, (SELECT COUNT(*) FROM "groups") AS groups'
+    );
+    if (!copied || copied.reports !== counts.reports || copied.groups !== counts.groups) {
+      throw new Error('The pre-migration snapshot does not match the database.');
+    }
+    await snapshot.execAsync(`PRAGMA user_version = ${SNAPSHOT_COMPLETE_MARKER}`);
+  } finally {
+    if (snapshot) {
+      await snapshot.closeAsync().catch(() => undefined);
+    }
+  }
+};
+
+const runGroupOwnerMigration = async (database: SQLite.SQLiteDatabase): Promise<boolean> => {
+  groupOwnerMigration.attempts += 1;
+  groupOwnerMigration.lastAttemptAt = Date.now();
+
+  const hasColumn = async (): Promise<boolean> => {
+    const columns = await database.getAllAsync<{ name: string }>('PRAGMA table_info("groups")');
+    return columns.some((column) => column.name === 'owner_id');
+  };
+
+  try {
+    if (!(await hasColumn())) {
+      // Snapshot first; if it cannot be made, do not touch the schema.
+      await snapshotBeforeMigration(database);
+      await database.execAsync('ALTER TABLE "groups" ADD COLUMN owner_id TEXT');
+    }
+    groupOwnerMigration.ready = await hasColumn();
+    groupOwnerMigration.lastError = groupOwnerMigration.ready ? null : 'The groups table has no owner column.';
+  } catch (error) {
+    // Another call may have added the column between the check and the ALTER; trust the schema, not
+    // the error.
+    try {
+      groupOwnerMigration.ready = await hasColumn();
+    } catch {
+      groupOwnerMigration.ready = false;
+    }
+    groupOwnerMigration.lastError = groupOwnerMigration.ready ? null : describeError(error);
+    if (!groupOwnerMigration.ready) {
+      console.error('Could not prepare the groups table for per-account groups:', error);
+    }
+  }
+  return groupOwnerMigration.ready;
+};
+
+/**
+ * Makes sure `groups.owner_id` exists, migrating if needed. Safe to call at any time and from many
+ * places: calls share one in-flight attempt, a finished migration answers immediately, and after a
+ * failure the next attempt waits MIGRATION_RETRY_MIN_INTERVAL_MS. Never throws.
+ */
+export const ensureGroupOwnerColumnReady = async (
+  database: SQLite.SQLiteDatabase | undefined = db
+): Promise<boolean> => {
+  if (groupOwnerMigration.ready) return true;
+  if (!database) return false;
+  if (groupOwnerMigrationPromise) return groupOwnerMigrationPromise;
+  if (
+    groupOwnerMigration.attempts > 0 &&
+    Date.now() - groupOwnerMigration.lastAttemptAt < MIGRATION_RETRY_MIN_INTERVAL_MS
+  ) {
+    return false;
+  }
+
+  groupOwnerMigrationPromise = runGroupOwnerMigration(database).finally(() => {
+    groupOwnerMigrationPromise = null;
+  });
+  return groupOwnerMigrationPromise;
+};
+
 export const initDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
   if (db) {
     return db;
@@ -14,12 +166,14 @@ export const initDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
 
   dbInitPromise = (async () => {
     try {
-      db = await SQLite.openDatabaseAsync('health_reports.db');
+      // `db` is only published once every table exists, so a failure part-way can be retried
+      // instead of handing out a half-initialised database.
+      const opened = await SQLite.openDatabaseAsync('health_reports.db');
 
-      await db.execAsync(`
+      await opened.execAsync(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
-      
+
       CREATE TABLE IF NOT EXISTS reports (
         id TEXT PRIMARY KEY NOT NULL,
         user_id TEXT NOT NULL,
@@ -31,20 +185,21 @@ export const initDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
         date TEXT NOT NULL,
         created_at TEXT DEFAULT (datetime('now','localtime'))
       );
-      
-      CREATE TABLE IF NOT EXISTS groups (
+
+      CREATE TABLE IF NOT EXISTS "groups" (
         id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
-        created_at TEXT DEFAULT (datetime('now','localtime'))
+        created_at TEXT DEFAULT (datetime('now','localtime')),
+        owner_id TEXT
       );
-      
+
       CREATE TABLE IF NOT EXISTS report_groups (
         report_id TEXT NOT NULL,
         group_id TEXT NOT NULL,
         PRIMARY KEY (report_id, group_id),
         FOREIGN KEY (report_id) REFERENCES reports (id) ON DELETE CASCADE,
-        FOREIGN KEY (group_id) REFERENCES groups (id) ON DELETE CASCADE
+        FOREIGN KEY (group_id) REFERENCES "groups" (id) ON DELETE CASCADE
       );
 
          CREATE TABLE IF NOT EXISTS settings (
@@ -57,10 +212,17 @@ export const initDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
     INSERT OR IGNORE INTO settings (id) VALUES (1);
     `);
 
+      db = opened;
+
+      // After the tables exist: bring an older groups table up to date (additive, snapshot first,
+      // see above). Never throws, and a failure here does not stop the app from using reports.
+      await ensureGroupOwnerColumnReady(opened);
+
       console.log('Database initialized successfully');
-      return db;
+      return opened;
     } catch (error) {
       dbInitPromise = null;
+      db = undefined;
       console.error('Error initializing database:', error);
       throw error;
     }

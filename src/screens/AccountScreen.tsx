@@ -30,7 +30,7 @@ const AccountScreen: React.FC = () => {
   const { t } = useTranslation();
   const navigation = useNavigation<any>();
 
-  const { isAuthenticated, user, signOut } = useAuth();
+  const { isAuthenticated, user, signOut, authStatus, authCheckFailure, retryAuthValidation } = useAuth();
 
   const {
     isSubscribed,
@@ -157,6 +157,42 @@ const AccountScreen: React.FC = () => {
           {renderSubscriptionBadge()}
         </View>
 
+        {/* SIGN-IN STATUS: shown when the stored sign-in could not be confirmed with the server.
+            The person stays signed in on this device (nothing is erased because a check failed); only
+            the server rejecting the sign-in ends it. */}
+        {isAuthenticated && (authStatus === "unverified" || authStatus === "checking") ? (
+          <View style={styles.authNotice}>
+            <Text style={styles.authNoticeText}>
+              {authStatus === "checking"
+                ? t("authChecking", { defaultValue: "Checking your sign-in…" })
+                : t("authUnverifiedNotice", {
+                    reason:
+                      authCheckFailure === "offline"
+                        ? t("authReasonOffline", { defaultValue: "no connection to the server" })
+                        : authCheckFailure === "server"
+                        ? t("authReasonServer", { defaultValue: "the server is busy or unavailable" })
+                        : authCheckFailure === "expired"
+                        ? t("authReasonExpired", { defaultValue: "your sign-in may have expired" })
+                        : t("authReasonUnexpected", { defaultValue: "an unexpected response" }),
+                    defaultValue:
+                      "We couldn't confirm your sign-in with the server right now ({{reason}}). You are still signed in on this device and nothing has been deleted, but features that need your account may not work until it is confirmed.",
+                  })}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                void retryAuthValidation();
+              }}
+              disabled={authStatus === "checking"}
+              style={[styles.authNoticeButton, authStatus === "checking" ? { opacity: 0.5 } : null]}
+            >
+              <RefreshCw size={14} color="#0B9FD4" />
+              <Text style={styles.authNoticeButtonText}>
+                {t("authTryAgain", { defaultValue: "Try again" })}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* SUBSCRIPTION CARD */}
         <View style={styles.subscriptionCard}>
           <View style={styles.subscriptionTop}>
@@ -277,6 +313,35 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  authNotice: {
+    backgroundColor: "#FFF8E5",
+    borderWidth: 1,
+    borderColor: "#F0D6BA",
+    borderRadius: 16,
+    padding: 14,
+    marginTop: 12,
+    gap: 8,
+  },
+
+  authNoticeText: {
+    color: "#6B4E00",
+    fontSize: 13,
+    lineHeight: 18,
+  },
+
+  authNoticeButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start",
+  },
+
+  authNoticeButtonText: {
+    color: "#0B9FD4",
+    fontWeight: "700",
+    fontSize: 13,
   },
 
   profileCard: {

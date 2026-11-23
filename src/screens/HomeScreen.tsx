@@ -112,7 +112,17 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   if (isWebDesktop) {
+    // The wide layout is taller than many windows that still qualify as "wide" (the 60px
+    // headline, CTA and a 420px hero image need roughly 800px), so it owns its vertical
+    // scrolling instead of relying on the surrounding shell. Without this the content below the
+    // fold was clipped and unreachable at widths 760-900 (mobile shell, no scroll container) and
+    // at heights under ~800 in the desktop shell.
     return (
+      <ScrollView
+        style={styles.webScroll}
+        contentContainerStyle={styles.webScrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
       <LinearGradient
         colors={[
           "rgba(218,235,246,1)",
@@ -160,6 +170,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </View>
         </View>
       </LinearGradient>
+      </ScrollView>
     );
   }
 
@@ -292,14 +303,24 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: "gray",
   },
-  webContainer: {
+  webScroll: {
     flex: 1,
+  },
+  webScrollContent: {
+    // Fill the window when the content is shorter, grow (and scroll) when it is taller.
+    flexGrow: 1,
+  },
+  // flexGrow, not flex: 1: inside a scroll content container `flex: 1` would pin the gradient to
+  // the viewport (web) or collapse it (native) and the content would overflow it instead of
+  // growing the scrollable area.
+  webContainer: {
+    flexGrow: 1,
     paddingTop: 44,
     paddingBottom: 46,
     paddingHorizontal: 24,
   },
   webHero: {
-    flex: 1,
+    flexGrow: 1,
     maxWidth: 1110,
     width: "100%",
     alignSelf: "center",

@@ -48,7 +48,7 @@ interface ProviderProps {
 }
 
 export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
-    const { accessToken, user, isHydrated: isAuthHydrated } = useAuth();
+    const { accessToken, user, isHydrated: isAuthHydrated, authStatus } = useAuth();
     const lastUserIdRef = React.useRef<string | null>(null);
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [autoRenewing, setAutoRenewing] = useState(false);
@@ -194,6 +194,28 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
             console.error("Failed to refresh subscription state:", error);
         });
     }, [accessToken, isAuthHydrated, refreshSubscription, user?.id]);
+
+    // When the stored session goes from "could not be confirmed" back to "confirmed" (the server was
+    // unreachable at launch, or answered oddly, and has now answered), entitlement is fetched again.
+    // Without this a paying user who started offline stayed on the free tier until the next restart,
+    // because nothing about the account itself had changed. Only that recovery triggers it: a
+    // verified session turning unverified does not refresh, so a passing network blip cannot take
+    // Pro away mid-session. "checking" is transient and skipped so unverified -> checking -> verified
+    // still counts as a recovery.
+    const lastSettledAuthStatusRef = React.useRef(authStatus);
+    useEffect(() => {
+        if (authStatus === "checking") {
+            return;
+        }
+        const previous = lastSettledAuthStatusRef.current;
+        lastSettledAuthStatusRef.current = authStatus;
+        if (!isAuthHydrated || previous !== "unverified" || authStatus !== "verified") {
+            return;
+        }
+        refreshSubscription(true).catch((error) => {
+            console.error("Failed to refresh subscription state after the session was verified:", error);
+        });
+    }, [authStatus, isAuthHydrated, refreshSubscription]);
 
     const contextValue = useMemo(
         () => ({

@@ -275,7 +275,12 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
     } else {
       // Calculate total score when quiz ends
       if (currentIndex + 1 !== selectedAnswers.length) {
-        alert("Complete the Assessments to move forward");
+        // Same localized message and handling as the identical check above (was hardcoded English).
+        const error = { key: "validation.completeQuestions" };
+        setQuestionError(error);
+        if (Platform.OS !== "web") {
+          Alert.alert(t("validation.title"), t(error.key), [{ text: t("Fs_Close") }]);
+        }
         return;
       }
       const totalScore = selectedAnswers.reduce(

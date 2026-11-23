@@ -1,4 +1,11 @@
 export type MedicalSource = {
+  /** i18n keys for the localized title / description (see components/i18n.ts). */
+  titleKey: string;
+  descriptionKey: string;
+  /**
+   * English text. It is the i18n `defaultValue`, so a language that has not been given a
+   * translation yet shows the English wording rather than a raw key.
+   */
   title: string;
   description: string;
   url: string;
@@ -6,36 +13,64 @@ export type MedicalSource = {
 
 export const CORE_MEDICAL_SOURCES: MedicalSource[] = [
   {
+    titleKey: "Rs_MedicalSource1Title",
+    descriptionKey: "Rs_MedicalSource1Desc",
     title: "Alameda County Study and lifestyle habits",
     description: "Background research connecting lifestyle habits with longevity and mortality risk.",
     url: "https://pubmed.ncbi.nlm.nih.gov/3097736/",
   },
   {
+    titleKey: "Rs_MedicalSource2Title",
+    descriptionKey: "Rs_MedicalSource2Desc",
     title: "Adventist Health Study longevity findings",
     description: "Research summary on smoking, body weight, exercise, diet, nuts, and life expectancy.",
     url: "https://adventisthealthstudy.org/studies/AHS-1/findings-longevity",
   },
   {
+    titleKey: "Rs_MedicalSource3Title",
+    descriptionKey: "Rs_MedicalSource3Desc",
     title: "CDC adult BMI categories",
     description: "BMI formula, adult BMI ranges, and CDC reminder that BMI is a screening measure.",
     url: "https://www.cdc.gov/bmi/adult-calculator/bmi-categories.html",
   },
   {
+    titleKey: "Rs_MedicalSource4Title",
+    descriptionKey: "Rs_MedicalSource4Desc",
     title: "American Heart Association blood pressure categories",
     description: "Adult blood pressure categories and guidance to confirm results with a clinician.",
     url: "https://www.heart.org/en/health-topics/high-blood-pressure/understanding-blood-pressure-readings",
   },
   {
+    titleKey: "Rs_MedicalSource5Title",
+    descriptionKey: "Rs_MedicalSource5Desc",
     title: "CDC diabetes testing",
     description: "Fasting glucose and glucose tolerance ranges used for diabetes and prediabetes screening.",
     url: "https://www.cdc.gov/diabetes/diabetes-testing/index.html",
   },
   {
+    titleKey: "Rs_MedicalSource6Title",
+    descriptionKey: "Rs_MedicalSource6Desc",
     title: "CDC blood sugar targets",
     description: "Typical blood sugar targets and guidance to personalize targets with a care team.",
     url: "https://www.cdc.gov/diabetes/treatment/index.html",
   },
 ];
+
+type Translate = (key: string, options?: { defaultValue?: string }) => string;
+
+/**
+ * Title and description of a source in the active language. Shared by the on-screen report,
+ * the generated report PDF and the About screen so they always agree. Languages without a
+ * translation yet fall back to the English text.
+ */
+export const getLocalizedSource = (
+  source: MedicalSource,
+  t: Translate
+): { title: string; description: string; url: string } => ({
+  title: t(source.titleKey, { defaultValue: source.title }),
+  description: t(source.descriptionKey, { defaultValue: source.description }),
+  url: source.url,
+});
 
 /**
  * Maps each assessment question to the citation that backs the guidance behind

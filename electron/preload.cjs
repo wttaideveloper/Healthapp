@@ -1,0 +1,80 @@
+"use strict";
+
+// Preload for the Health Age window. The window runs with contextIsolation + sandbox and
+// without Node integration, so this is the ONLY surface the web app gets to the main
+// process. It exposes a few fixed operations and nothing else: raw ipcRenderer, Node APIs,
+// file paths and arbitrary channel names are never reachable from page code.
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+const REPORT_PDF_SAVE_CHANNEL = "healthage:report-pdf:save";
+const REPORT_PDF_SHARE_CHANNEL = "healthage:report-pdf:share";
+const PDF_DOWNLOAD_SAVE_CHANNEL = "healthage:pdf-download:save";
+const HISTORY_RECOVERY_SUMMARY_CHANNEL = "healthage:history-recovery:summary";
+const HISTORY_RECOVERY_STATUS_CHANNEL = "healthage:history-recovery:status";
+const HISTORY_RECOVERY_SCAN_CHANNEL = "healthage:history-recovery:scan";
+const HISTORY_RECOVERY_FETCH_CHANNEL = "healthage:history-recovery:fetch";
+const HISTORY_RECOVERY_MARK_IMPORTED_CHANNEL = "healthage:history-recovery:mark-imported";
+
+// Recovery arguments are reduced to plain strings / an integer before they cross the bridge; the
+// main process validates them again and decides eligibility itself.
+const asString = (value) => (typeof value === "string" ? value : "");
+
+// Display text for the Save dialog and the "saved" confirmation. Only these five string fields are
+// forwarded; the main process validates and length-limits them again.
+const toLabels = (labels) =>
+  labels && typeof labels === "object"
+    ? {
+        title: typeof labels.title === "string" ? labels.title : undefined,
+        message: typeof labels.message === "string" ? labels.message : undefined,
+        close: typeof labels.close === "string" ? labels.close : undefined,
+        saveTitle: typeof labels.saveTitle === "string" ? labels.saveTitle : undefined,
+        reveal: typeof labels.reveal === "string" ? labels.reveal : undefined,
+      }
+    : undefined;
+
+// Copy only the expected fields so nothing else from page code is forwarded.
+const toPayload = (input) => ({
+  html: input && typeof input.html === "string" ? input.html : "",
+  fileName: input && typeof input.fileName === "string" ? input.fileName : "",
+  labels: toLabels(input && input.labels),
+});
+
+// `bytes` is forwarded untouched (ArrayBuffer or typed array); the main process verifies the
+// type, the size and that it really is a PDF before anything is written.
+const toDownloadPayload = (input) => ({
+  bytes: input ? input.bytes : undefined,
+  fileName: input && typeof input.fileName === "string" ? input.fileName : "",
+  labels: toLabels(input && input.labels),
+});
+
+contextBridge.exposeInMainWorld("healthAgeDesktop", {
+  reportPdf: {
+    save: (input) => ipcRenderer.invoke(REPORT_PDF_SAVE_CHANNEL, toPayload(input)),
+    share: (input) => ipcRenderer.invoke(REPORT_PDF_SHARE_CHANNEL, toPayload(input)),
+  },
+  pdfDownload: {
+    save: (input) => ipcRenderer.invoke(PDF_DOWNLOAD_SAVE_CHANNEL, toDownloadPayload(input)),
+  },
+  // History saved by earlier desktop versions (see electron/historyRecovery.cjs). `summary` and
+  // `status` only ever return counts/progress; the records come back from `fetch`, and only after
+  // the main process itself has asked the person to confirm in a native dialog.
+  historyRecovery: {
+    summary: (ownerId) =>
+      ipcRenderer.invoke(HISTORY_RECOVERY_SUMMARY_CHANNEL, { ownerId: asString(ownerId) }),
+    status: (ownerId) =>
+      ipcRenderer.invoke(HISTORY_RECOVERY_STATUS_CHANNEL, { ownerId: asString(ownerId) }),
+    scan: () => ipcRenderer.invoke(HISTORY_RECOVERY_SCAN_CHANNEL, {}),
+    fetch: (ownerId, sourceId) =>
+      ipcRenderer.invoke(HISTORY_RECOVERY_FETCH_CHANNEL, {
+        ownerId: asString(ownerId),
+        sourceId: asString(sourceId),
+      }),
+    markImported: (ownerId, sourceId, count) =>
+      ipcRenderer.invoke(HISTORY_RECOVERY_MARK_IMPORTED_CHANNEL, {
+        ownerId: asString(ownerId),
+        sourceId: asString(sourceId),
+        count: Number.isInteger(count) ? count : null,
+      }),
+  },
+});

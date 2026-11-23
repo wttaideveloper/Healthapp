@@ -15,6 +15,7 @@ import ForgotPasswordScreen from "../screens/ForgotPasswordScreen";
 import { useAuth } from "../context/authContext";
 import i18n from "../components/i18n";
 import { applyDirection, useDirection } from "../components/utils/rtl";
+import { WEB_BOUNDED_CARD_STYLE } from "../components/utils/layout";
 import { useTranslation } from "react-i18next";
 
 export type RootStackParamList = {
@@ -117,7 +118,9 @@ const AppNavigator: React.FC = () => {
       // mirrored-margin artifacts behind after switching languages.
       key={`${phase}-${direction}`}
       initialRouteName={initialRouteName}
-      screenOptions={{ headerShown: false }}
+      // cardStyle bounds each card to the window on web/Electron so screen ScrollViews can scroll
+      // (see WEB_BOUNDED_CARD_STYLE); it is undefined on native.
+      screenOptions={{ headerShown: false, cardStyle: WEB_BOUNDED_CARD_STYLE }}
     >
       <Stack.Screen name="Language" component={LanguageScreen} />
       <Stack.Screen name="Intro1" component={IntroScreen1} />
