@@ -55,6 +55,112 @@ export const getGroupOwnerMigrationError = (): string | null => groupOwnerMigrat
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200);
 
+const ensureColumns = async (
+  database: SQLite.SQLiteDatabase,
+  table: string,
+  columns: Array<{ name: string; definition: string }>
+): Promise<void> => {
+  const existing = await database.getAllAsync<{ name: string }>(`PRAGMA table_info("${table}")`);
+  const names = new Set(existing.map((column) => column.name));
+  for (const column of columns) {
+    if (!names.has(column.name)) {
+      await database.execAsync(`ALTER TABLE "${table}" ADD COLUMN ${column.definition}`);
+    }
+  }
+};
+
+/** Additive local cloud-sync schema. Existing report content and ownership are never rewritten. */
+const ensureReportSyncSchema = async (database: SQLite.SQLiteDatabase): Promise<void> => {
+  await ensureColumns(database, "reports", [
+    { name: "server_version", definition: "server_version INTEGER NOT NULL DEFAULT 0" },
+    { name: "updated_at", definition: "updated_at TEXT" },
+    { name: "deleted_at", definition: "deleted_at TEXT" },
+    { name: "sync_status", definition: "sync_status TEXT NOT NULL DEFAULT 'local'" },
+    { name: "last_mutation_id", definition: "last_mutation_id TEXT" },
+  ]);
+  await ensureColumns(database, "groups", [
+    { name: "server_version", definition: "server_version INTEGER NOT NULL DEFAULT 0" },
+    { name: "updated_at", definition: "updated_at TEXT" },
+    { name: "deleted_at", definition: "deleted_at TEXT" },
+    { name: "sync_status", definition: "sync_status TEXT NOT NULL DEFAULT 'local'" },
+    { name: "last_mutation_id", definition: "last_mutation_id TEXT" },
+  ]);
+  await ensureColumns(database, "report_groups", [
+    { name: "server_version", definition: "server_version INTEGER NOT NULL DEFAULT 0" },
+    { name: "updated_at", definition: "updated_at TEXT" },
+    { name: "deleted_at", definition: "deleted_at TEXT" },
+    { name: "sync_status", definition: "sync_status TEXT NOT NULL DEFAULT 'local'" },
+    { name: "last_mutation_id", definition: "last_mutation_id TEXT" },
+  ]);
+
+  await database.execAsync(`
+    CREATE TABLE IF NOT EXISTS report_sync_state (
+      account_id TEXT PRIMARY KEY NOT NULL,
+      pull_cursor TEXT NOT NULL DEFAULT '0',
+      last_synced_at TEXT,
+      last_error TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS report_sync_mutations (
+      mutation_id TEXT PRIMARY KEY NOT NULL,
+      account_id TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      report_id TEXT,
+      group_id TEXT,
+      payload TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS report_sync_deferred_relationships (
+      account_id TEXT NOT NULL,
+      report_id TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (account_id, report_id, group_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS report_sync_quarantine (
+      account_id TEXT NOT NULL,
+      entity_key TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      payload TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (account_id, entity_key, operation)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_report_sync_mutations_account_state
+      ON report_sync_mutations (account_id, state, created_at);
+
+    UPDATE reports SET updated_at = COALESCE(updated_at, created_at) WHERE updated_at IS NULL;
+    UPDATE "groups" SET updated_at = COALESCE(updated_at, created_at) WHERE updated_at IS NULL;
+    UPDATE report_groups SET updated_at = COALESCE(updated_at, datetime('now')) WHERE updated_at IS NULL;
+  `);
+  await ensureColumns(database, "report_sync_mutations", [
+    { name: "report_id", definition: "report_id TEXT" },
+    { name: "group_id", definition: "group_id TEXT" },
+    { name: "server_snapshot", definition: "server_snapshot TEXT" },
+  ]);
+  await database.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_report_sync_mutations_report
+      ON report_sync_mutations (account_id, report_id, state);
+    CREATE INDEX IF NOT EXISTS idx_report_sync_mutations_group
+      ON report_sync_mutations (account_id, group_id, state);
+    CREATE INDEX IF NOT EXISTS idx_report_sync_deferred_account
+      ON report_sync_deferred_relationships (account_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_report_sync_quarantine_account
+      ON report_sync_quarantine (account_id, updated_at);
+  `);
+};
+
 /**
  * Copies the whole database into a separate snapshot file using SQLite's online backup API, which
  * reads a consistent view of the database INCLUDING anything still in the write-ahead log. (Copying
@@ -211,6 +317,8 @@ export const initDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
     -- Settings is a singleton record used by report branding/contact screens.
     INSERT OR IGNORE INTO settings (id) VALUES (1);
     `);
+
+      await ensureReportSyncSchema(opened);
 
       db = opened;
 

@@ -15,6 +15,7 @@ import Button from "../components/Button";
 import Font from "../components/CustomisedFont";
 import { icons } from "../components/images";
 import { DrawerParamList } from "../navigation/DrawerNavigator";
+import { useAuth } from "../context/authContext";
 // import * as Print from 'expo-print';
 // import RNBlobUtil from 'react-native-blob-util';
 // import htmlToDocx from 'html-to-docx';
@@ -136,6 +137,10 @@ const healthTips = [
 ];
 const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const { t, i18n } = useTranslation();
+  // F1: Bind report screen to the current authenticated account. Defined before the effect
+  // that uses it so the callback is stable.
+  const { user } = useAuth();
+
   const goHomeFromReport = React.useCallback(() => {
     // Always close report to Home to avoid returning to Interests and re-submitting.
     navigation.dispatch(
@@ -145,6 +150,18 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       })
     );
   }, [navigation]);
+
+  // F1: If the account changes while this report is open, close immediately so the previous
+  // account's health data cannot remain visible to the new account holder.
+  const goHomeFromReportRef = React.useRef(goHomeFromReport);
+  goHomeFromReportRef.current = goHomeFromReport;
+  const ownerAtMountRef = React.useRef<string | null>(user?.id ?? null);
+  React.useEffect(() => {
+    const currentOwner = user?.id ?? null;
+    if (ownerAtMountRef.current !== null && ownerAtMountRef.current !== currentOwner) {
+      goHomeFromReportRef.current();
+    }
+  }, [user?.id]);
 
   // Opened from History or a report group: go back to it. Opened from the assessment flow
   // (Interests): keep returning Home so Back never lands on a screen that re-submits.
@@ -283,8 +300,8 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     parseInt(route.params.reportData.age)
   );
 
-  console.log(bloodPressureStatus, "bloodPressureStatus");
-  console.log(bloodGlucoseStatus, "bloodGlucoseStatus");
+  // Diagnostic: status values only, no health measurements
+  // bloodPressureStatus and bloodGlucoseStatus are "low"/"normal"/"high" — not PII
 
   const bloodRelatedRecommendations = [
     {
@@ -331,7 +348,8 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     if (glucoseRec) recommendations.unshift(glucoseRec);
   }
 
-  console.log(recommendations, "final recommendations");
+  // Recommendations count only: do not log recommendation content (health information)
+  // console.log("Recommendations computed:", recommendations.length);
 
   // Language metadata for the generated report PDF. `lang` lets the PDF engine choose the right
   // script variant and font (Urdu vs Arabic naskh, Japanese vs Chinese Han glyphs, ...), and
@@ -558,7 +576,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     </html>
   `;
 
-  console.log(route.params.reportData.heightValue, "height value in report screen");
+  // F7: Removed log containing height measurement (health data)
 
   // Text for a failed export. The detail comes from ReportPdfError and says what actually went
   // wrong; the headline reuses the existing translated string where one exists.
@@ -634,9 +652,16 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       {
         text: t("Hs_Delete"),
         style: "destructive",
-        onPress: () => {
-          deleteReports([reportId]);
-          navigation.navigate("HistoryScreen");
+        onPress: async () => {
+          try {
+            await deleteReports([reportId]);
+            navigation.navigate("HistoryScreen");
+          } catch (error) {
+            console.error("Failed to delete report:", error);
+            notify(t("errorTitle"), t("historyDeleteFailed", {
+              defaultValue: "The report could not be deleted. Nothing was changed. Please try again.",
+            }));
+          }
         },
       },
     ]);

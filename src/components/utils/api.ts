@@ -11,6 +11,8 @@ type ApiErrorPayload = {
 
 export class ApiError extends Error {
   status?: number;
+  code?: string;
+  details?: unknown;
   isNetworkError: boolean;
   isTimeout: boolean;
   /**
@@ -24,6 +26,8 @@ export class ApiError extends Error {
     message: string,
     options: {
       status?: number;
+      code?: string;
+      details?: unknown;
       isNetworkError?: boolean;
       isTimeout?: boolean;
       isInvalidResponse?: boolean;
@@ -32,6 +36,8 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
     this.status = options.status;
+    this.code = options.code;
+    this.details = options.details;
     this.isNetworkError = Boolean(options.isNetworkError);
     this.isTimeout = Boolean(options.isTimeout);
     this.isInvalidResponse = Boolean(options.isInvalidResponse);
@@ -201,7 +207,11 @@ export const apiRequest = async <T>(
       }
     }
 
-    throw new ApiError(message, { status: res.status });
+    throw new ApiError(message, {
+      status: res.status,
+      code: (payload as ApiErrorPayload | null)?.error?.code,
+      details: (payload as ApiErrorPayload | null)?.error?.details,
+    });
   }
 
   return payload as T;

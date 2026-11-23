@@ -15,6 +15,11 @@ export interface HealthReport {
   report_data?: string; // JSON string
   answers?: string; // JSON string
   created_at?: string;
+  server_version?: number;
+  updated_at?: string;
+  deleted_at?: string | null;
+  sync_status?: "local" | "pending" | "synced" | "conflict";
+  last_mutation_id?: string | null;
 }
 
 export interface Group {
@@ -23,6 +28,12 @@ export interface Group {
   description?: string;
   createdAt?: string;
   reports?: HealthReport[];
+  owner_id?: string;
+  server_version?: number;
+  updated_at?: string;
+  deleted_at?: string | null;
+  sync_status?: "local" | "pending" | "synced" | "conflict";
+  last_mutation_id?: string | null;
 }
 
 // Interface for the health metrics data structure

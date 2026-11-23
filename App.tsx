@@ -7,6 +7,7 @@ import { buildLinkingConfig } from "./src/navigation/linking";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SubscriptionProvider } from "./src/context/subScriptionContext";
 import { AuthProvider } from "./src/context/authContext";
+import { ReportSyncProvider } from "./src/context/reportSyncContext";
 import { initDatabase } from "./src/components/utils/database";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Text, View, ActivityIndicator } from "react-native";
@@ -159,6 +160,7 @@ const App: React.FC = () => {
           ) : null}
           <ErrorBoundary>
             <AuthProvider>
+              <ReportSyncProvider>
               <SubscriptionProvider>
                 <NavigationContainer
                   ref={navigationRef}
@@ -171,6 +173,7 @@ const App: React.FC = () => {
                   <GuestHistoryTransferPrompt />
                 </NavigationContainer>
               </SubscriptionProvider>
+              </ReportSyncProvider>
             </AuthProvider>
           </ErrorBoundary>
           <WebPreloader visible={showWebPreloader} />

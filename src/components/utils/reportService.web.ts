@@ -15,6 +15,17 @@ import {
   EmptyGroupExportError,
   generateCSV,
 } from "./csvGenerator";
+import {
+  recoverWebReportStorageJournalUnlocked,
+  withWebReportStorageLock as withStorageLock,
+} from "./webStorageLock";
+import * as Crypto from "expo-crypto";
+import { notifyLocalReportMutation } from "./reportSyncCoordinator";
+import {
+  commitWebLocalMutationUnlocked,
+  getWebExpectedVersionUnlocked,
+  getWebRelationshipExpectedVersionUnlocked,
+} from "./reportSyncStorage";
 
 // Web fallback implementation for reportService.
 // The native implementation uses SQLite. On web we use AsyncStorage for persistence and
@@ -36,6 +47,11 @@ type StoredReport = {
   report_data: string; // JSON string
   date: string; // YYYY-MM-DD
   created_at: string; // ISO
+  server_version?: number;
+  updated_at?: string;
+  deleted_at?: string | null;
+  sync_status?: string;
+  last_mutation_id?: string | null;
 };
 
 type StoredGroup = {
@@ -46,11 +62,21 @@ type StoredGroup = {
   // Account id (or "guest") that owns the group. Missing on groups created before groups had
   // owners: those are UNASSIGNED, listed for nobody, and left in storage untouched.
   owner_id?: string;
+  server_version?: number;
+  updated_at?: string;
+  deleted_at?: string | null;
+  sync_status?: string;
+  last_mutation_id?: string | null;
 };
 
 type StoredReportGroup = {
   report_id: string;
   group_id: string;
+  server_version?: number;
+  updated_at?: string;
+  deleted_at?: string | null;
+  sync_status?: string;
+  last_mutation_id?: string | null;
 };
 
 const todayKey = (): string => new Date().toISOString().split("T")[0];
@@ -152,18 +178,6 @@ const extractAnswersFromAny = (value: any): any => {
 //    updates (the old code read and wrote the array from several screens at once).
 // ---------------------------------------------------------------------------------------------
 
-let storageQueue: Promise<unknown> = Promise.resolve();
-
-/** Runs `task` after every earlier mutation has finished, whether or not it succeeded. */
-const withStorageLock = <T,>(task: () => Promise<T>): Promise<T> => {
-  const run = storageQueue.then(task, task);
-  storageQueue = run.then(
-    () => undefined,
-    () => undefined
-  );
-  return run;
-};
-
 const hashString = (value: string): string => {
   let hash = 5381;
   for (let i = 0; i < value.length; i += 1) {
@@ -188,6 +202,7 @@ const preserveUnreadableCopy = async (key: string, raw: string): Promise<void> =
 const readStoredArray = async (key: string): Promise<any[]> => {
   let raw: string | null;
   try {
+    await recoverWebReportStorageJournalUnlocked();
     raw = await AsyncStorage.getItem(key);
   } catch (error) {
     throw new ReportStorageError("unavailable", `Storage could not be read (${key}).`, error);
@@ -414,9 +429,12 @@ export const addReport = (
   withStorageLock(async () => {
     // Never persist the legacy placeholder owner: attribute the report to whoever is signed in
     // (or the guest) unless the caller supplied a real owner id.
-    const ownerId = userId && !isLegacyOwnerId(userId) ? userId : await getCurrentOwnerId();
+    // Resolve ownership from the current session inside the storage lock. The legacy argument is
+    // retained only for API compatibility and cannot assign a record to a different account.
+    const ownerId = await getCurrentOwnerId();
     const id = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const now = new Date().toISOString();
+    const mutationId = Crypto.randomUUID();
 
     // A report can only be put into groups its owner owns. Checked BEFORE anything is written, so a
     // refused group never leaves a half-saved report behind.
@@ -439,8 +457,33 @@ export const addReport = (
       report_data: JSON.stringify(reportData ?? {}),
       date: todayKey(),
       created_at: now,
+      server_version: 0,
+      updated_at: now,
+      deleted_at: null,
+      sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+      last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId,
     } as StoredReport);
-    await writeStoredArray(REPORTS_KEY, stored);
+    const mutations: any[] = [{
+      type: "report.create", mutationId, id, userName, userEmail: userEmail || null, title,
+      answers: answers ?? [], reportData: (reportData ?? {}) as Record<string, unknown>,
+      date: todayKey(), createdAt: now,
+    }];
+
+    const values: Array<[string, string]> = [[REPORTS_KEY, JSON.stringify(stored)]];
+    if (groupIds && groupIds.length > 0) {
+      const rows = await readReportGroups();
+      for (const groupId of groupIds) {
+        const linkMutationId = Crypto.randomUUID();
+        rows.push({ report_id: id, group_id: groupId, server_version: 0, updated_at: now,
+          deleted_at: null, sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+          last_mutation_id: ownerId === GUEST_OWNER_ID ? null : linkMutationId });
+        mutations.push({
+          type: "relationship.put", mutationId: linkMutationId, reportId: id, groupId, expectedVersion: 0,
+        });
+      }
+      values.push([REPORT_GROUPS_KEY, JSON.stringify(rows)]);
+    }
+    await commitWebLocalMutationUnlocked(ownerId, values, { add: mutations });
 
     // Read it back: a store that accepts the write but does not keep it must not look like success.
     const check = await AsyncStorage.getItem(REPORTS_KEY).catch(() => null);
@@ -448,16 +491,46 @@ export const addReport = (
       throw new ReportStorageError("write-failed", "The saved report could not be read back.");
     }
 
-    if (groupIds && groupIds.length > 0) {
-      const rows = await readReportGroups();
-      for (const groupId of groupIds) {
-        rows.push({ report_id: id, group_id: groupId });
-      }
-      await writeReportGroups(rows);
-    }
-
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
     return id;
   });
+
+export const updateReport = (
+  reportId: string,
+  changes: Partial<{
+    userName: string; userEmail: string | null; title: string;
+    answers: { questionId: number; text: string; points: number }[];
+    reportData: unknown; date: string;
+  }>
+): Promise<void> => withStorageLock(async () => {
+  const ownerId = await getCurrentOwnerId();
+  const stored = await readStoredArray(REPORTS_KEY);
+  const index = stored.findIndex((item) => item?.id === reportId && ownerOfStoredItem(item) === ownerId);
+  if (index < 0) throw new ReportStorageError("not-allowed", "This report is not available to the current account.");
+  if (Object.keys(changes).length === 0) return;
+  const row = stored[index] as StoredReport;
+  const mutationId = Crypto.randomUUID();
+  const expectedVersion = await getWebExpectedVersionUnlocked(
+    ownerId, reportId, Number(row.server_version ?? 0), "report.update"
+  );
+  stored[index] = {
+    ...row,
+    user_name: changes.userName ?? row.user_name,
+    user_email: changes.userEmail !== undefined ? changes.userEmail ?? "" : row.user_email,
+    title: changes.title ?? row.title,
+    answers: changes.answers !== undefined ? JSON.stringify(changes.answers) : row.answers,
+    report_data: changes.reportData !== undefined ? JSON.stringify(changes.reportData) : row.report_data,
+    date: changes.date ?? row.date,
+    updated_at: new Date().toISOString(),
+    sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+    last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId,
+  };
+  await commitWebLocalMutationUnlocked(ownerId, [[REPORTS_KEY, JSON.stringify(stored)]], { add: [{
+    type: "report.update", mutationId, id: reportId, expectedVersion,
+    changes: changes as any,
+  }] });
+  if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+});
 
 // Counts today's reports across the whole device. This feeds the free-tier daily limit
 // (subscription logic), so it deliberately ignores the owner.
@@ -545,21 +618,42 @@ export const deleteReports = (reportIds: string[]): Promise<void> =>
     const stored = await readStoredArray(REPORTS_KEY);
 
     const removedIds = new Set<string>();
+    const removed: any[] = [];
     const kept = stored.filter((item) => {
       const removable =
         typeof item?.id === "string" &&
         wanted.has(item.id) &&
         isVisibleInScope(ownerOfStoredItem(item), scope);
-      if (removable) removedIds.add(item.id);
+      if (removable) { removedIds.add(item.id); removed.push(item); }
       return !removable;
     });
     if (removedIds.size === 0) return;
-    await writeStoredArray(REPORTS_KEY, kept);
+    const mutations: any[] = [];
+    for (const item of removed) {
+      if (scope.ownerId !== GUEST_OWNER_ID) {
+        const expectedVersion = await getWebExpectedVersionUnlocked(
+          scope.ownerId, item.id, Number(item.server_version ?? 0), "report.update"
+        );
+        mutations.push({
+          type: "report.delete", mutationId: Crypto.randomUUID(), id: item.id,
+          expectedVersion,
+        });
+      }
+    }
 
     // Remove report-group mappings too.
     const rows = await readReportGroups();
     const keptRows = rows.filter((row) => !removedIds.has(row.report_id));
-    if (keptRows.length !== rows.length) await writeReportGroups(keptRows);
+    await commitWebLocalMutationUnlocked(scope.ownerId, [
+      [REPORTS_KEY, JSON.stringify(kept)],
+      [REPORT_GROUPS_KEY, JSON.stringify(keptRows)],
+    ], {
+      add: mutations,
+      discardEntities: scope.ownerId === GUEST_OWNER_ID
+        ? [...removedIds].map((id) => ({ entityType: "report" as const, id }))
+        : [],
+    });
+    if (scope.ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(scope.ownerId);
   });
 
 // ---------------------------------------------------------------------------------------------
@@ -578,17 +672,52 @@ export const createGroup = (name: string, description?: string): Promise<string>
   withStorageLock(async () => {
     const ownerId = await getCurrentOwnerId();
     const id = `group_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const mutationId = Crypto.randomUUID();
+    const createdAt = new Date().toISOString();
     const groups = await readGroups();
     groups.push({
       id,
       name,
       description: description ?? "",
-      created_at: new Date().toISOString(),
+      created_at: createdAt,
       owner_id: ownerId,
+      server_version: 0,
+      updated_at: createdAt,
+      deleted_at: null,
+      sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+      last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId,
     });
-    await writeGroups(groups);
+    await commitWebLocalMutationUnlocked(ownerId, [[GROUPS_KEY, JSON.stringify(groups)]], { add: [{
+      type: "group.create", mutationId, id, name, description: description ?? "", createdAt,
+    }] });
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
     return id;
   });
+
+export const updateGroup = (
+  groupId: string,
+  changes: { name?: string; description?: string }
+): Promise<void> => withStorageLock(async () => {
+  const ownerId = await getCurrentOwnerId();
+  const groups = await readGroups();
+  const group = requireOwnedGroup(groups, groupId, ownerId);
+  if (Object.keys(changes).length === 0) return;
+  const mutationId = Crypto.randomUUID();
+  const expectedVersion = await getWebExpectedVersionUnlocked(
+    ownerId, groupId, Number(group.server_version ?? 0), "group.update"
+  );
+  Object.assign(group, {
+    name: changes.name ?? group.name,
+    description: changes.description ?? group.description ?? "",
+    updated_at: new Date().toISOString(),
+    sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+    last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId,
+  });
+  await commitWebLocalMutationUnlocked(ownerId, [[GROUPS_KEY, JSON.stringify(groups)]], { add: [{
+    type: "group.update", mutationId, id: groupId, expectedVersion, changes,
+  }] });
+  if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+});
 
 export const addReportsToGroup = (groupId: string, reportIds: string[]): Promise<void> =>
   withStorageLock(async () => {
@@ -610,14 +739,31 @@ export const addReportsToGroup = (groupId: string, reportIds: string[]): Promise
 
     const rows = await readReportGroups();
     let changed = false;
+    const mutations: any[] = [];
     for (const reportId of uniqueReportIds) {
       const exists = rows.some((r) => r.group_id === groupId && r.report_id === reportId);
       if (!exists) {
-        rows.push({ group_id: groupId, report_id: reportId });
+        const mutationId = Crypto.randomUUID();
+        const expectedVersion = await getWebRelationshipExpectedVersionUnlocked(
+          ownerId,
+          reportId,
+          groupId,
+          0
+        );
+        rows.push({ group_id: groupId, report_id: reportId, server_version: 0,
+          updated_at: new Date().toISOString(), deleted_at: null,
+          sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+          last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId });
+        mutations.push({
+          type: "relationship.put", mutationId, reportId, groupId, expectedVersion,
+        });
         changed = true;
       }
     }
-    if (changed) await writeReportGroups(rows);
+    if (changed) {
+      await commitWebLocalMutationUnlocked(ownerId, [[REPORT_GROUPS_KEY, JSON.stringify(rows)]], { add: mutations });
+      if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+    }
   });
 
 export const getReportsByGroup = async (
@@ -645,10 +791,36 @@ export const deleteReportsFromGroup = (groupId: string, reportIds: string[]): Pr
       (await readReports()).filter((r) => isVisibleInScope(r.user_id, { ownerId })).map((r) => r.id)
     );
     const rows = await readReportGroups();
-    const kept = rows.filter(
-      (r) => !(r.group_id === groupId && reportIds.includes(r.report_id) && ownReportIds.has(r.report_id))
+    const removed = rows.filter(
+      (r) => r.group_id === groupId && reportIds.includes(r.report_id) && ownReportIds.has(r.report_id)
     );
-    if (kept.length !== rows.length) await writeReportGroups(kept);
+    const mutations: any[] = [];
+    for (const row of removed) {
+      if (ownerId !== GUEST_OWNER_ID) {
+        const expectedVersion = await getWebRelationshipExpectedVersionUnlocked(
+          ownerId,
+          row.report_id,
+          groupId,
+          Number(row.server_version ?? 0)
+        );
+        mutations.push({
+          type: "relationship.delete", mutationId: Crypto.randomUUID(), reportId: row.report_id,
+          groupId, expectedVersion,
+        });
+      }
+    }
+    const kept = rows.filter((r) => !removed.includes(r));
+    if (kept.length !== rows.length) await commitWebLocalMutationUnlocked(
+      ownerId,
+      [[REPORT_GROUPS_KEY, JSON.stringify(kept)]],
+      {
+        add: mutations,
+        discardRelationships: ownerId === GUEST_OWNER_ID
+          ? removed.map((row) => ({ reportId: row.report_id, groupId }))
+          : [],
+      }
+    );
+    if (removed.length && ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
   });
 
 export const getReportCountByGroup = async (groupId: string): Promise<number> => {
@@ -723,8 +895,29 @@ export const deleteGroups = (groupIds: string[]): Promise<void> =>
     // Links first, then the groups: an interruption between the two leaves a group with fewer
     // links, never a link pointing at a group that is gone.
     const keptRows = rows.filter((r) => !uniqueGroupIds.includes(r.group_id));
-    if (keptRows.length !== rows.length) await writeReportGroups(keptRows);
-    await writeGroups(groups.filter((g) => !uniqueGroupIds.includes(g.id)));
+    const mutations: any[] = [];
+    for (const groupId of uniqueGroupIds) {
+      const group = groups.find((item) => item.id === groupId)!;
+      if (ownerId !== GUEST_OWNER_ID) {
+        const expectedVersion = await getWebExpectedVersionUnlocked(
+          ownerId, groupId, Number(group.server_version ?? 0), "group.update"
+        );
+        mutations.push({
+          type: "group.delete", mutationId: Crypto.randomUUID(), id: groupId,
+          expectedVersion,
+        });
+      }
+    }
+    await commitWebLocalMutationUnlocked(ownerId, [
+      [REPORT_GROUPS_KEY, JSON.stringify(keptRows)],
+      [GROUPS_KEY, JSON.stringify(groups.filter((g) => !uniqueGroupIds.includes(g.id)))],
+    ], {
+      add: mutations,
+      discardEntities: ownerId === GUEST_OWNER_ID
+        ? uniqueGroupIds.map((id) => ({ entityType: "group" as const, id }))
+        : [],
+    });
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
   });
 
 // ---------------------------------------------------------------------------------------------
@@ -733,10 +926,8 @@ export const deleteGroups = (groupIds: string[]): Promise<void> =>
 // A move CHANGES THE OWNER of existing records in place. Ids do not change, so nothing is
 // duplicated, no account report is overwritten, and the report-group links (keyed by id) are
 // preserved. Only records whose owner is exactly the device's guest move; unassigned legacy records
-// are never touched. localStorage has no transactions, so the write is made safe by ordering: all
-// checks happen first, the reports are written, then the groups, and if the second write fails the
-// first is restored. A half-finished transfer (a crash between the writes) is harmless and a retry
-// completes it: the checks accept links to reports that already belong to the account.
+// are never touched. The report and group ownership changes use the same recoverable journal as
+// synchronization writes, so a restart completes every intended key before the operation is read.
 // ---------------------------------------------------------------------------------------------
 
 export const getGuestHistorySummary = async (): Promise<{ reports: number; groups: number }> => {
@@ -817,30 +1008,23 @@ export const transferGuestHistoryToAccount = (
       return { reports: 0, groups: 0 };
     }
 
-    let reportsWritten = false;
     try {
+      const values: Array<[string, string]> = [];
+      if (movedReports > 0) values.push([REPORTS_KEY, JSON.stringify(nextReports)]);
+      if (movedGroups > 0) values.push([GROUPS_KEY, JSON.stringify(nextGroups)]);
+      await commitWebLocalMutationUnlocked(accountId, values);
+      // Read it back: a store that accepts the write but does not keep it must not look like success.
       if (movedReports > 0) {
-        await writeStoredArray(REPORTS_KEY, nextReports);
-        reportsWritten = true;
-        // Read it back: a store that accepts the write but does not keep it must not look like success.
         const check = await AsyncStorage.getItem(REPORTS_KEY).catch(() => null);
         if (!check || !check.includes(JSON.stringify(accountId))) {
           throw new ReportStorageError("write-failed", "The moved reports could not be read back.");
         }
       }
-      if (movedGroups > 0) {
-        await writeStoredArray(GROUPS_KEY, nextGroups);
-      }
     } catch (error) {
-      if (reportsWritten) {
-        // Put the reports back exactly as they were; nothing may be left half moved.
-        await writeStoredArray(REPORTS_KEY, storedReports).catch((restoreError) =>
-          console.warn("Could not restore the reports after a failed move:", restoreError)
-        );
-      }
       throw error;
     }
 
+    notifyLocalReportMutation(accountId);
     return { reports: movedReports, groups: movedGroups };
   });
 

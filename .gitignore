@@ -45,6 +45,7 @@ mac-ios/
 !README.md
 !WINDOWS_BUILD_GUIDE.md
 !MACOS_BUILD_GUIDE.md
+!CLOUD_REPORT_SYNC.md
 .aider*
 .env
 .env

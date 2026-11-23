@@ -63,6 +63,7 @@ import {
   requestRecoveryScan,
 } from "../components/utils/historyOffers";
 import { useAuth } from "../context/authContext";
+import { useReportSync } from "../context/reportSyncContext";
 
 // type HistoryScreenProps = {navigation: DrawerScreenProps<DrawerParamList, "HistoryScreen">}
 type NavigationProps = StackNavigationProp<StackParamList, "HistoryScreen">;
@@ -96,6 +97,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   // History is per account: when the signed-in account changes, drop what is on screen so one
   // account's reports can never flash up for another while the new list loads.
   const { user } = useAuth();
+  const reportSync = useReportSync();
   const ownerKey = user?.id ?? "guest";
   // The owner the screen is showing RIGHT NOW. Every asynchronous read remembers the owner it
   // started for and is dropped if the account changed before it finished, so a slow read for the
@@ -105,6 +107,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   // Bumped on every list reset and on every account change. A list read only applies its result
   // if no newer reset (a filter change, a refresh, an account change) has started since.
   const listGenerationRef = React.useRef(0);
+  const previousSyncStatusRef = React.useRef(reportSync.status);
   // console.log(filterGender, "filterGender");
 
   const getReportsCount = async () => {
@@ -112,7 +115,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     try {
       const res = await getTotalReportCount();
       if (startedFor !== ownerKeyRef.current) return;
-      console.log(res, " Total reports count");
+      // F7: Removed log of total report count (sensitive aggregate, not needed in production)
       setReportsLength(res);
     } catch (error) {
       // The list below reports the failure; the counter just keeps its last value.
@@ -145,8 +148,10 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   // };
 
   const fetchReports = async (reset = false) => {
-    // A reset starts a new generation; a "load more" belongs to the generation it started in.
+    // F1: Capture both the generation counter and the owner key at the start of this read.
+    // The read is discarded if either changes before it finishes (account switch or newer reset).
     const generation = reset ? ++listGenerationRef.current : listGenerationRef.current;
+    const startedForOwner = ownerKeyRef.current;
     try {
       if (reset) {
         setPage(0);
@@ -158,15 +163,15 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       const newData = await getAllReports(filters, limit, offset);
       // console.log(newData,"new data");
 
-      // Superseded while it was running (newer reset, or a different account): drop it.
-      if (generation !== listGenerationRef.current) return;
+      // F1: Superseded while it was running (newer reset, or a different account): drop it.
+      if (generation !== listGenerationRef.current || startedForOwner !== ownerKeyRef.current) return;
 
       if (newData.length < limit) setHasMore(false);
 
       setReports((prev) => (reset ? newData : [...prev, ...newData]));
       setHistoryStatus("ready");
     } catch (error) {
-      if (generation !== listGenerationRef.current) return;
+      if (generation !== listGenerationRef.current || startedForOwner !== ownerKeyRef.current) return;
       console.error("Failed to load reports:", error);
       // Not "no reports": keep whatever is already listed and say the read failed.
       setHistoryError(isReportStorageError(error) ? error.code : "unavailable");
@@ -184,13 +189,20 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     setIsExistingGroupPressed(false);
     // setIsExportPressed(false);
   };
-  const deleteItemByArrayOfId = (ArrayId: any) => {
-    deleteReports(ArrayId);
-    const updatedArray = reports.filter((item) => !ArrayId.includes(item.id));
-    setReports(updatedArray);
-    setSelectedReportIds([]);
-    setIsDeleted(true);
-    setIsSelectAll(false);
+  const deleteItemByArrayOfId = async (ArrayId: string[]) => {
+    try {
+      await deleteReports(ArrayId);
+      setReports((current) => current.filter((item) => !ArrayId.includes(item.id)));
+      setIsDeleted(true);
+    } catch (error) {
+      console.error("Failed to delete reports:", error);
+      notify(t("errorTitle"), t("historyDeleteFailed", {
+        defaultValue: "The reports could not be deleted. Nothing was changed. Please try again.",
+      }));
+    } finally {
+      setSelectedReportIds([]);
+      setIsSelectAll(false);
+    }
   };
   const deleteGroupByArrayOfId = async () => {
     const ids = selectedGroupIdsToDelete;
@@ -242,7 +254,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   );
   const [selectedGroupIdsToAddReport, setSelectedGroupIdsToAddReport] =
     React.useState("");
-  console.log(selectedReportIds, "selectedReportIds");
+      // F7: Removed log of selectedReportIds (not health data, but unnecessary debug output in production)
 
   const handleCheckboxToggle = (reportId: string) => {
     setSelectedReportIds((prevSelected) => {
@@ -300,7 +312,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   const handleSelectAllToggleForGroups = (groups: { id: string }[]) => {
     setSelectedGroupIdsToDelete(groups.map((group) => group.id));
   };
-  console.log(selectedGroupIdsToDelete, "selectedGroupIdsToDelete");
+      // F7: Removed log of selectedGroupIdsToDelete (unnecessary debug output in production)
 
   const isSelected = (reportId: string) => selectedReportIds.includes(reportId);
   const isSelectedGroup = (groupId: string) =>
@@ -355,7 +367,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       const res = await getAllGroups();
       // The account changed while this was running: these groups belong to the previous one.
       if (startedFor !== ownerKeyRef.current) return;
-      console.log(res, "GetAllGroupsAvailable");
+      // F7: Removed log of group list contents (may contain group names, counts — not needed in production)
 
       setGroupsArray(res);
       setGroupsError(null);
@@ -368,10 +380,32 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     }
   };
 
+  React.useEffect(() => {
+    const previous = previousSyncStatusRef.current;
+    previousSyncStatusRef.current = reportSync.status;
+    if (previous !== "syncing" || reportSync.status === "syncing" || !user?.id) return;
+    fetchReports(true);
+    GetAllGroupsAvailable();
+    getReportsCount();
+  }, [reportSync.status, user?.id]);
+
   useFocusEffect(
     useCallback(() => {
       GetAllGroupsAvailable();
     }, [tab])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!user?.id) return;
+      const startedFor = ownerKeyRef.current;
+      void reportSync.syncNow().then(() => {
+        if (startedFor !== ownerKeyRef.current) return;
+        fetchReports(true);
+        GetAllGroupsAvailable();
+        getReportsCount();
+      });
+    }, [reportSync.syncNow, user?.id])
   );
 
   // A different account (or sign-out / sign-in) is now the owner: clear the previous owner's
@@ -658,6 +692,33 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
 
   return (
     <View style={styles.container}>
+      {user?.id ? (
+        <TouchableOpacity
+          disabled={
+            reportSync.status === "syncing" ||
+            reportSync.status === "conflict"
+          }
+          onPress={() => void reportSync.syncNow().then(() => fetchReports(true))}
+          style={styles.syncBanner}
+        >
+          {reportSync.status === "syncing" ? <ActivityIndicator size="small" color="#0B9FD4" /> : null}
+          <Text style={styles.syncBannerText}>
+            {reportSync.status === "syncing"
+              ? "Syncing reports…"
+              : reportSync.status === "synced"
+                ? "Reports synced"
+                : reportSync.status === "conflict"
+                  ? "A report changed on another device. Your local copy was preserved for review."
+                  : reportSync.status === "offline"
+                    ? `${reportSync.pendingCount} change${reportSync.pendingCount === 1 ? "" : "s"} waiting for a connection`
+                    : reportSync.status === "error"
+                      ? "Report sync failed. Tap to retry."
+                      : reportSync.pendingCount > 0
+                        ? `${reportSync.pendingCount} change${reportSync.pendingCount === 1 ? "" : "s"} waiting to sync`
+                        : "Tap to sync reports"}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
       <View
         style={{
           flexDirection: "row",
@@ -1040,7 +1101,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                 {reports.map((val, index) => {
                   const reportDetails = safeJsonParse<any>(val.report_data, {});
                   const answersArray = safeJsonParse<any[]>(val.answers, []);
-                  console.log(reportDetails, "reportDetails");
+  // F7: Removed log containing complete reportDetails (sensitive health information)
                   const displayName =
                     reportDetails?.name ??
                     reportDetails?.Name ??
@@ -1596,11 +1657,11 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
               type="delete"
               title="Hs_Delete"
               style={{ padding: 10 }}
-              onPress={() => {
+              onPress={async () => {
                 if (tab == "Group") {
-                  deleteGroupByArrayOfId();
+                  await deleteGroupByArrayOfId();
                 } else {
-                  deleteItemByArrayOfId(selectedReportIds);
+                  await deleteItemByArrayOfId(selectedReportIds);
                 }
                 toggleModal();
               }}
@@ -2021,6 +2082,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     flexDirection: "column",
     // justifyContent: "space-between",
+  },
+  syncBanner: {
+    minHeight: 36,
+    borderRadius: 10,
+    backgroundColor: "#F0F8FC",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  syncBannerText: {
+    color: "#274273",
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
   },
   text: {
     fontSize: 24,

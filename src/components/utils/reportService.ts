@@ -26,6 +26,15 @@ import {
   EmptyGroupExportError,
   generateCSV,
 } from './csvGenerator';
+import * as Crypto from "expo-crypto";
+import { notifyLocalReportMutation } from "./reportSyncCoordinator";
+import {
+  discardNativeEntityMutations,
+  enqueueNativeMutation,
+  getNativeExpectedVersion,
+  getNativeRelationshipExpectedVersion,
+} from "./reportSyncStorage";
+import { withNativeReportStorageLock } from "./nativeStorageLock";
 
 const isWeb = Platform.OS === "web";
 const webImpl = () => require("./reportService.web") as typeof import("./reportService.web");
@@ -130,15 +139,19 @@ export const addReport = async (
   if (isWeb) {
     return webImpl().addReport(userId, userName, userEmail, title, answers, reportData, groupIds);
   }
+  return withNativeReportStorageLock(async () => {
   try {
     // Wait for the database instead of throwing when it is still opening: a failed save used to
     // be swallowed by the caller and the report was silently lost.
     const db = await waitForDatabase();
     // Never persist the legacy placeholder owner ("user"): attribute the report to whoever is
     // signed in (or the guest) unless the caller supplied a real owner id.
-    const ownerId = userId && !isLegacyOwnerId(userId) ? userId : await getCurrentOwnerId();
+    // Ownership is resolved from the current authenticated session at write time. The legacy
+    // argument remains for call-site compatibility but is never trusted as an owner assertion.
+    const ownerId = await getCurrentOwnerId();
     const reportId = 'report_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // Generate a unique report ID
     const currentDate = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+    const createdAt = new Date().toISOString();
 
     // A report can only be put into groups its owner owns. Checked BEFORE anything is written so a
     // refused group never leaves a half-saved report behind.
@@ -149,36 +162,103 @@ export const addReport = async (
       }
     }
 
-    await db.runAsync(
-      `INSERT INTO reports
-      (id, user_id, user_name, user_email, title, answers, report_data, date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      reportId,
-      ownerId,
-      userName,
-      userEmail,
-      title,
-      JSON.stringify(answers),
-      JSON.stringify(reportData),
-      currentDate
-    );
-    
-    // Add to groups if specified
-    if (groupIds && groupIds.length > 0) {
-      for (const groupId of groupIds) {
-        await db.runAsync(
-          `INSERT INTO report_groups (report_id, group_id) VALUES (?, ?)`,
-          reportId,
-          groupId
-        );
+    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+    try {
+      const reportMutationId = Crypto.randomUUID();
+      await db.runAsync(
+        `INSERT INTO reports
+        (id, user_id, user_name, user_email, title, answers, report_data, date, created_at,
+         server_version, updated_at, sync_status, last_mutation_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+        reportId, ownerId, userName, userEmail, title, JSON.stringify(answers),
+        JSON.stringify(reportData), currentDate, createdAt, createdAt,
+        ownerId === GUEST_OWNER_ID ? "local" : "pending",
+        ownerId === GUEST_OWNER_ID ? null : reportMutationId
+      );
+      await enqueueNativeMutation(db, ownerId, {
+        type: "report.create", mutationId: reportMutationId, id: reportId,
+        userName, userEmail: userEmail || null, title, answers, reportData: reportData as unknown as Record<string, unknown>,
+        date: currentDate, createdAt,
+      });
+
+      if (groupIds && groupIds.length > 0) {
+        for (const groupId of groupIds) {
+          const mutationId = Crypto.randomUUID();
+          await db.runAsync(
+            `INSERT INTO report_groups
+             (report_id, group_id, server_version, updated_at, sync_status, last_mutation_id)
+             VALUES (?, ?, 0, ?, ?, ?)`,
+            reportId, groupId, createdAt,
+            ownerId === GUEST_OWNER_ID ? "local" : "pending",
+            ownerId === GUEST_OWNER_ID ? null : mutationId
+          );
+          await enqueueNativeMutation(db, ownerId, {
+            type: "relationship.put", mutationId, reportId, groupId, expectedVersion: 0,
+          });
+        }
       }
+      await db.execAsync("COMMIT");
+    } catch (error) {
+      await db.execAsync("ROLLBACK").catch(() => undefined);
+      throw error;
     }
-    
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
     return reportId;
   } catch (error) {
     console.error('Error adding report:', error);
     throw error;
   }
+  });
+};
+
+export type ReportUpdateFields = Partial<{
+  userName: string;
+  userEmail: string | null;
+  title: string;
+  answers: { questionId: number; text: string; points: number }[];
+  reportData: HealthMetrics;
+  date: string;
+}>;
+
+export const updateReport = async (reportId: string, changes: ReportUpdateFields): Promise<void> => {
+  if (isWeb) return webImpl().updateReport(reportId, changes);
+  return withNativeReportStorageLock(async () => {
+    const db = await waitForDatabase();
+    const ownerId = await getCurrentOwnerId();
+    const row = await db.getFirstAsync<any>(`SELECT * FROM reports WHERE id=? AND user_id=?`, reportId, ownerId);
+    if (!row) throw new ReportStorageError("not-allowed", "This report is not available to the current account.");
+    if (Object.keys(changes).length === 0) return;
+    const mutationId = Crypto.randomUUID();
+    const expectedVersion = await getNativeExpectedVersion(
+      db, ownerId, reportId, Number(row.server_version ?? 0), "report.update"
+    );
+    const updatedAt = new Date().toISOString();
+    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+    try {
+      await db.runAsync(
+        `UPDATE reports SET user_name=?, user_email=?, title=?, answers=?, report_data=?, date=?,
+          updated_at=?, sync_status=?, last_mutation_id=? WHERE id=? AND user_id=?`,
+        changes.userName ?? row.user_name,
+        changes.userEmail !== undefined ? changes.userEmail ?? "" : row.user_email,
+        changes.title ?? row.title,
+        JSON.stringify(changes.answers ?? JSON.parse(row.answers)),
+        JSON.stringify(changes.reportData ?? JSON.parse(row.report_data)),
+        changes.date ?? row.date,
+        updatedAt,
+        ownerId === GUEST_OWNER_ID ? "local" : "pending",
+        ownerId === GUEST_OWNER_ID ? null : mutationId,
+        reportId, ownerId
+      );
+      await enqueueNativeMutation(db, ownerId, {
+        type: "report.update", mutationId, id: reportId, expectedVersion,
+        changes: changes as any,
+      });
+      await db.execAsync("COMMIT");
+    } catch (error) {
+      await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
+    }
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+  });
 };
 
 
@@ -315,6 +395,7 @@ export const deleteReports = async (reportIds: string[]): Promise<void> => {
   if (isWeb) {
     return webImpl().deleteReports(reportIds);
   }
+  return withNativeReportStorageLock(async () => {
   try {
     const db = await waitForDatabase();
     if (reportIds.length === 0) {
@@ -322,25 +403,46 @@ export const deleteReports = async (reportIds: string[]): Promise<void> => {
       return;
     }
 
-    console.log(reportIds, "Report IDs to delete");
-
-    // Create a placeholder string for the query (e.g., "?, ?, ?")
     const placeholders = reportIds.map(() => "?").join(", ");
     // Only reports the current session can see may be deleted, so a stale list from another
     // account can never remove someone else's history.
-    const owner = ownerSqlClause(await resolveHistoryScope(), 'user_id');
-    const query = `DELETE FROM reports WHERE id IN (${placeholders}) AND ${owner.sql}`;
-
-    const result = await db.runAsync(query, [...reportIds, ...owner.params]);
-    console.log(result, "Result after deletion");
+    const scope = await resolveHistoryScope();
+    const owner = ownerSqlClause(scope, 'user_id');
+    const rows = await db.getAllAsync<any>(
+      `SELECT id, server_version FROM reports WHERE id IN (${placeholders}) AND ${owner.sql}`,
+      ...reportIds, ...owner.params
+    );
+    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+    let result;
+    try {
+      for (const row of rows) {
+        if (scope.ownerId !== GUEST_OWNER_ID) {
+          const expectedVersion = await getNativeExpectedVersion(
+            db, scope.ownerId, row.id, Number(row.server_version ?? 0), "report.update"
+          );
+          await enqueueNativeMutation(db, scope.ownerId, {
+            type: "report.delete", mutationId: Crypto.randomUUID(), id: row.id,
+            expectedVersion,
+          });
+        } else {
+          await discardNativeEntityMutations(db, scope.ownerId, "report", row.id);
+        }
+      }
+      result = await db.runAsync(`DELETE FROM reports WHERE id IN (${placeholders}) AND ${owner.sql}`, ...reportIds, ...owner.params);
+      await db.execAsync("COMMIT");
+    } catch (error) {
+      await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
+    }
 
     if (result.changes === 0) {
       throw new Error("No reports were found for deletion");
     }
+    if (scope.ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(scope.ownerId);
   } catch (error) {
     console.error("Error deleting reports:", error);
     throw error;
   }
+  });
 };
 
 // Function to create a group with a unique ID
@@ -348,24 +450,77 @@ export const createGroup = async (name: string, description?: string): Promise<s
   if (isWeb) {
     return webImpl().createGroup(name, description);
   }
+  return withNativeReportStorageLock(async () => {
   try {
     const db = await waitForDatabase();
     await requireGroupOwnerSupport();
     // The group belongs to whoever is signed in right now (or the guest), from the moment it exists.
     const ownerId = await getCurrentOwnerId();
     const groupId = 'group_' + Math.random().toString(36).substr(2, 9); // Generate a unique group ID
-    await db.runAsync(
-      `INSERT INTO "groups" (id, name, description, owner_id) VALUES (?, ?, ?, ?)`,
-      groupId,
-      name,
-      description || '',
-      ownerId
-    );
+    const createdAt = new Date().toISOString();
+    const mutationId = Crypto.randomUUID();
+    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+    try {
+      await db.runAsync(
+        `INSERT INTO "groups"
+         (id, name, description, owner_id, created_at, server_version, updated_at, sync_status, last_mutation_id)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+        groupId, name, description || '', ownerId, createdAt, createdAt,
+        ownerId === GUEST_OWNER_ID ? "local" : "pending",
+        ownerId === GUEST_OWNER_ID ? null : mutationId
+      );
+      await enqueueNativeMutation(db, ownerId, {
+        type: "group.create", mutationId, id: groupId, name, description: description || "", createdAt,
+      });
+      await db.execAsync("COMMIT");
+    } catch (error) {
+      await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
+    }
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
     return groupId;
   } catch (error) {
     console.error('Error creating group:', error);
     throw error;
   }
+  });
+};
+
+export const updateGroup = async (
+  groupId: string,
+  changes: { name?: string; description?: string }
+): Promise<void> => {
+  if (isWeb) return webImpl().updateGroup(groupId, changes);
+  return withGroupLock(() => withNativeReportStorageLock(async () => {
+    const db = await waitForDatabase();
+    await requireGroupOwnerSupport();
+    const ownerId = await getCurrentOwnerId();
+    const row = await db.getFirstAsync<any>(`SELECT * FROM "groups" WHERE id=? AND owner_id=?`, groupId, ownerId);
+    if (!row) throw new ReportStorageError("not-allowed", "This group is not available to the current account.");
+    if (Object.keys(changes).length === 0) return;
+    const mutationId = Crypto.randomUUID();
+    const expectedVersion = await getNativeExpectedVersion(
+      db, ownerId, groupId, Number(row.server_version ?? 0), "group.update"
+    );
+    const updatedAt = new Date().toISOString();
+    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+    try {
+      await db.runAsync(
+        `UPDATE "groups" SET name=?, description=?, updated_at=?, sync_status=?, last_mutation_id=?
+         WHERE id=? AND owner_id=?`,
+        changes.name ?? row.name, changes.description ?? row.description, updatedAt,
+        ownerId === GUEST_OWNER_ID ? "local" : "pending",
+        ownerId === GUEST_OWNER_ID ? null : mutationId,
+        groupId, ownerId
+      );
+      await enqueueNativeMutation(db, ownerId, {
+        type: "group.update", mutationId, id: groupId, expectedVersion, changes,
+      });
+      await db.execAsync("COMMIT");
+    } catch (error) {
+      await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
+    }
+    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+  }));
 };
 
 // Function to add multiple reports to a group
@@ -373,7 +528,7 @@ export const addReportsToGroup = async (groupId: string, reportIds: string[]): P
   if (isWeb) {
     return webImpl().addReportsToGroup(groupId, reportIds);
   }
-  return withGroupLock(async () => {
+  return withGroupLock(() => withNativeReportStorageLock(async () => {
     try {
       const db = await waitForDatabase();
       await requireGroupOwnerSupport();
@@ -389,13 +544,30 @@ export const addReportsToGroup = async (groupId: string, reportIds: string[]): P
       try {
         for (const reportId of uniqueReportIds) {
           // The primary key is (report_id, group_id): re-adding a report is a no-op.
-          await db.runAsync(
-            `INSERT OR IGNORE INTO report_groups (report_id, group_id) VALUES (?, ?)`,
-            reportId,
-            groupId
+          const mutationId = Crypto.randomUUID();
+          const result = await db.runAsync(
+            `INSERT OR IGNORE INTO report_groups
+             (report_id, group_id, server_version, updated_at, sync_status, last_mutation_id)
+             VALUES (?, ?, 0, ?, ?, ?)`,
+            reportId, groupId, new Date().toISOString(),
+            ownerId === GUEST_OWNER_ID ? "local" : "pending",
+            ownerId === GUEST_OWNER_ID ? null : mutationId
           );
+          if (result.changes > 0) {
+            const expectedVersion = await getNativeRelationshipExpectedVersion(
+              db,
+              ownerId,
+              reportId,
+              groupId,
+              0
+            );
+            await enqueueNativeMutation(db, ownerId, {
+              type: "relationship.put", mutationId, reportId, groupId, expectedVersion,
+            });
+          }
         }
         await db.execAsync('COMMIT');
+        if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
       } catch (error) {
         await db.execAsync('ROLLBACK').catch(() => {});
         throw error;
@@ -404,7 +576,7 @@ export const addReportsToGroup = async (groupId: string, reportIds: string[]): P
       console.error('Error adding reports to group:', error);
       throw error;
     }
-  });
+  }));
 };
 
 // Function to get all reports from a specific group
@@ -467,7 +639,7 @@ export const deleteReportsFromGroup = async (groupId: string, reportIds: string[
   if (isWeb) {
     return webImpl().deleteReportsFromGroup(groupId, reportIds);
   }
-  return withGroupLock(async () => {
+  return withGroupLock(() => withNativeReportStorageLock(async () => {
     try {
       const db = await waitForDatabase();
       await requireGroupOwnerSupport();
@@ -480,19 +652,47 @@ export const deleteReportsFromGroup = async (groupId: string, reportIds: string[
       // One statement, so it is all-or-nothing. Only links to THIS account's own reports can be
       // removed; a link to anyone else's report is never touched.
       const placeholders = uniqueReportIds.map(() => '?').join(', ');
-      await db.runAsync(
-        `DELETE FROM report_groups
-         WHERE group_id = ?
-           AND report_id IN (SELECT id FROM reports WHERE id IN (${placeholders}) AND user_id = ?)`,
-        groupId,
-        ...uniqueReportIds,
-        ownerId
+      const rows = await db.getAllAsync<any>(
+        `SELECT rg.report_id, rg.server_version FROM report_groups rg
+         INNER JOIN reports r ON r.id=rg.report_id
+         WHERE rg.group_id=? AND rg.report_id IN (${placeholders}) AND r.user_id=?`,
+        groupId, ...uniqueReportIds, ownerId
       );
+      await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        for (const row of rows) {
+          const entityId = `${row.report_id}:${groupId}`;
+          if (ownerId !== GUEST_OWNER_ID) {
+            const expectedVersion = await getNativeRelationshipExpectedVersion(
+              db,
+              ownerId,
+              row.report_id,
+              groupId,
+              Number(row.server_version ?? 0)
+            );
+            await enqueueNativeMutation(db, ownerId, {
+              type: "relationship.delete", mutationId: Crypto.randomUUID(), reportId: row.report_id,
+              groupId, expectedVersion,
+            });
+          } else {
+            await db.runAsync(`DELETE FROM report_sync_mutations WHERE account_id=? AND entity_id=?`, ownerId, entityId);
+          }
+        }
+        await db.runAsync(
+          `DELETE FROM report_groups WHERE group_id=?
+           AND report_id IN (SELECT id FROM reports WHERE id IN (${placeholders}) AND user_id=?)`,
+          groupId, ...uniqueReportIds, ownerId
+        );
+        await db.execAsync("COMMIT");
+      } catch (error) {
+        await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
+      }
+      if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
     } catch (error) {
       console.error('Error deleting reports from group:', error);
       throw error;
     }
-  });
+  }));
 };
 
 
@@ -557,7 +757,7 @@ export const deleteGroups = async (groupIds: string[]): Promise<void> => {
   if (isWeb) {
     return webImpl().deleteGroups(groupIds);
   }
-  return withGroupLock(async () => {
+  return withGroupLock(() => withNativeReportStorageLock(async () => {
     try {
       const db = await waitForDatabase();
       await requireGroupOwnerSupport();
@@ -571,8 +771,8 @@ export const deleteGroups = async (groupIds: string[]): Promise<void> => {
       const placeholders = uniqueGroupIds.map(() => "?").join(", ");
 
       // Every requested group must be this account's own. If any is not, NOTHING is deleted.
-      const owned = await db.getAllAsync<{ id: string }>(
-        `SELECT id FROM "groups" WHERE id IN (${placeholders}) AND owner_id = ?`,
+      const owned = await db.getAllAsync<{ id: string; server_version: number }>(
+        `SELECT id, server_version FROM "groups" WHERE id IN (${placeholders}) AND owner_id = ?`,
         ...uniqueGroupIds,
         ownerId
       );
@@ -596,12 +796,26 @@ export const deleteGroups = async (groupIds: string[]): Promise<void> => {
 
       await db.execAsync("BEGIN TRANSACTION");
       try {
+        for (const group of owned) {
+          if (ownerId !== GUEST_OWNER_ID) {
+            const expectedVersion = await getNativeExpectedVersion(
+              db, ownerId, group.id, Number(group.server_version ?? 0), "group.update"
+            );
+            await enqueueNativeMutation(db, ownerId, {
+              type: "group.delete", mutationId: Crypto.randomUUID(), id: group.id,
+              expectedVersion,
+            });
+          } else {
+            await discardNativeEntityMutations(db, ownerId, "group", group.id);
+          }
+        }
         await db.runAsync(`DELETE FROM report_groups WHERE group_id IN (${placeholders})`, uniqueGroupIds);
         await db.runAsync(`DELETE FROM "groups" WHERE id IN (${placeholders}) AND owner_id = ?`, [
           ...uniqueGroupIds,
           ownerId,
         ]);
         await db.execAsync("COMMIT");
+        if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
       } catch (error) {
         await db.execAsync("ROLLBACK").catch(() => {});
         throw error;
@@ -610,7 +824,7 @@ export const deleteGroups = async (groupIds: string[]): Promise<void> => {
       console.error("Error deleting groups:", error);
       throw error;
     }
-  });
+  }));
 };
 
 export const saveSettings = async (
@@ -798,7 +1012,7 @@ export const transferGuestHistoryToAccount = async (
   if (isWeb) {
     return webImpl().transferGuestHistoryToAccount(accountId);
   }
-  return withGroupLock(async () => {
+  return withGroupLock(() => withNativeReportStorageLock(async () => {
     if (!accountId || accountId === GUEST_OWNER_ID || isLegacyOwnerId(accountId)) {
       throw new ReportStorageError('not-allowed', 'Reports can only be moved to a signed-in account.');
     }
@@ -847,13 +1061,14 @@ export const transferGuestHistoryToAccount = async (
         GUEST_OWNER_ID
       );
       await db.execAsync('COMMIT');
+      notifyLocalReportMutation(accountId);
       return { reports: reportResult.changes, groups: movedGroups };
     } catch (error) {
       await db.execAsync('ROLLBACK').catch(() => undefined);
       console.error('Moving the guest history failed; nothing was changed:', error);
       throw error;
     }
-  });
+  }));
 };
 
 /**

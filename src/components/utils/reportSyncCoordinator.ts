@@ -1,0 +1,208 @@
+import { ApiError } from "./api";
+import { pullReportChanges, pushReportMutations } from "./reportSyncApi";
+import {
+  acknowledgeMutations,
+  applyPullPage,
+  bootstrapOwnedLocalData,
+  getLastSyncedAt,
+  getPendingMutations,
+  getPullCursor,
+  getQueueCounts,
+  markMutationBatchConflict,
+  markMutationBatchQuarantined,
+  recordMutationAttemptFailure,
+} from "./reportSyncStorage";
+import type { ReportSyncSnapshot } from "./reportSyncTypes";
+
+type SyncSession = { accountId: string; accessToken: string; generation: number };
+type Listener = (snapshot: ReportSyncSnapshot) => void;
+
+let generation = 0;
+let session: SyncSession | null = null;
+let inFlight: Promise<void> | null = null;
+let rerunRequested = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryDelayMs = 5_000;
+const listeners = new Set<Listener>();
+let snapshot: ReportSyncSnapshot = {
+  accountId: null,
+  status: "idle",
+  pendingCount: 0,
+  conflictCount: 0,
+  lastSyncedAt: null,
+  message: null,
+};
+
+const publish = (next: Partial<ReportSyncSnapshot>) => {
+  snapshot = { ...snapshot, ...next };
+  for (const listener of listeners) listener(snapshot);
+};
+
+const isCurrent = (candidate: SyncSession): boolean =>
+  session?.accountId === candidate.accountId &&
+  session?.accessToken === candidate.accessToken &&
+  session?.generation === candidate.generation;
+
+const refreshCounts = async (accountId: string) => {
+  const counts = await getQueueCounts(accountId);
+  if (session?.accountId !== accountId) return counts;
+  publish({ pendingCount: counts.pending, conflictCount: counts.conflicts });
+  return counts;
+};
+
+const pullAll = async (candidate: SyncSession): Promise<void> => {
+  let cursor = await getPullCursor(candidate.accountId);
+  for (let pageNumber = 0; pageNumber < 10_000; pageNumber += 1) {
+    if (!isCurrent(candidate)) return;
+    const page = await pullReportChanges(candidate.accessToken, cursor, 100);
+    if (!isCurrent(candidate)) return;
+    await applyPullPage(candidate.accountId, page);
+    cursor = page.nextCursor;
+    if (!page.hasMore) return;
+  }
+  throw new Error("Report synchronization returned too many pages.");
+};
+
+const scheduleRetry = (candidate: SyncSession) => {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (isCurrent(candidate)) void syncReportsNow("retry");
+  }, retryDelayMs);
+  retryDelayMs = Math.min(retryDelayMs * 2, 5 * 60_000);
+};
+
+const runSync = async (candidate: SyncSession): Promise<void> => {
+  publish({ accountId: candidate.accountId, status: "syncing", message: null });
+  let activeBatch = await getPendingMutations(candidate.accountId, 100);
+  try {
+    // Mark eligible pre-sync local rows as pending before the first pull so an
+    // equal server ID becomes a controlled conflict instead of overwriting the
+    // local-only report. Nothing is uploaded until after the pull completes.
+    await bootstrapOwnedLocalData(candidate.accountId);
+    await pullAll(candidate);
+    if (!isCurrent(candidate)) return;
+    // A second pass is harmless and catches explicit guest transfers or local
+    // commits that completed while the pull was in flight.
+    await bootstrapOwnedLocalData(candidate.accountId);
+
+    while (isCurrent(candidate)) {
+      activeBatch = await getPendingMutations(candidate.accountId, 100);
+      if (!activeBatch.length) break;
+      try {
+        const response = await pushReportMutations(
+          candidate.accessToken,
+          activeBatch.map((entry) => entry.mutation)
+        );
+        if (!isCurrent(candidate)) return; // acknowledgement stays durable on server; retry is idempotent
+        await acknowledgeMutations(candidate.accountId, activeBatch, response.results);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 400) throw error;
+        // The backend rejects mutation batches atomically. Isolate a permanent
+        // validation failure so one legacy row cannot indefinitely block valid rows.
+        for (const entry of activeBatch) {
+          if (!isCurrent(candidate)) return;
+          try {
+            const response = await pushReportMutations(candidate.accessToken, [entry.mutation]);
+            if (!isCurrent(candidate)) return;
+            await acknowledgeMutations(candidate.accountId, [entry], response.results);
+          } catch (singleError) {
+            if (singleError instanceof ApiError && singleError.status === 400) {
+              await markMutationBatchQuarantined(candidate.accountId, [entry]);
+              continue;
+            }
+            throw singleError;
+          }
+        }
+      }
+    }
+
+    if (!isCurrent(candidate)) return;
+    await pullAll(candidate);
+    if (!isCurrent(candidate)) return;
+    const counts = await refreshCounts(candidate.accountId);
+    const lastSyncedAt = await getLastSyncedAt(candidate.accountId);
+    retryDelayMs = 5_000;
+    publish({
+      status: counts.conflicts ? "conflict" : counts.pending ? "pending" : "synced",
+      lastSyncedAt,
+      message: counts.conflicts ? "A report change needs your attention." : null,
+    });
+  } catch (error) {
+    if (!isCurrent(candidate)) return;
+    if (error instanceof ApiError && error.status === 409 && activeBatch.length) {
+      await markMutationBatchConflict(candidate.accountId, activeBatch);
+      // Fetch the winning server version, while the local conflicting value remains queued.
+      try { await pullAll(candidate); } catch { /* the conflict itself remains durable */ }
+      await refreshCounts(candidate.accountId);
+      publish({ status: "conflict", message: "A newer report change exists on another device." });
+      return;
+    }
+
+    if (activeBatch.length) {
+      const safeMessage = error instanceof ApiError && error.isNetworkError
+        ? "Waiting for a connection."
+        : "Report synchronization will retry.";
+      await recordMutationAttemptFailure(candidate.accountId, activeBatch, safeMessage).catch(() => undefined);
+    }
+    const counts = await refreshCounts(candidate.accountId).catch(() => ({ pending: activeBatch.length, conflicts: 0 }));
+    const offline = error instanceof ApiError && error.isNetworkError;
+    publish({
+      status: counts.conflicts ? "conflict" : offline ? "offline" : counts.pending ? "pending" : "error",
+      message: counts.conflicts
+        ? "A report change needs your attention."
+        : offline
+          ? "Offline. Saved changes will sync automatically."
+          : "Reports could not sync. Your local data is unchanged.",
+    });
+    if (offline || counts.pending > 0) scheduleRetry(candidate);
+  }
+};
+
+export const setReportSyncSession = (
+  next: { accountId: string; accessToken: string } | null
+): void => {
+  generation += 1;
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  if (!next) {
+    rerunRequested = false;
+    session = null;
+    publish({ accountId: null, status: "idle", pendingCount: 0, conflictCount: 0, lastSyncedAt: null, message: null });
+    return;
+  }
+  session = { ...next, generation };
+  if (inFlight) rerunRequested = true;
+  publish({ accountId: next.accountId, status: "pending", pendingCount: 0, conflictCount: 0, lastSyncedAt: null, message: null });
+};
+
+export const syncReportsNow = (reason = "manual"): Promise<void> => {
+  const candidate = session;
+  if (!candidate) return Promise.resolve();
+  if (inFlight) {
+    rerunRequested = true;
+    return inFlight;
+  }
+  void reason; // retained for diagnostics without logging private data
+  inFlight = runSync(candidate).finally(() => {
+    inFlight = null;
+    if (rerunRequested && session) {
+      rerunRequested = false;
+      void syncReportsNow("queued");
+    }
+  });
+  return inFlight;
+};
+
+export const notifyLocalReportMutation = (accountId: string): void => {
+  if (session?.accountId !== accountId) return;
+  publish({ status: "pending", pendingCount: snapshot.pendingCount + 1, message: null });
+  void syncReportsNow("local-change");
+};
+
+export const subscribeReportSync = (listener: Listener): (() => void) => {
+  listeners.add(listener);
+  listener(snapshot);
+  return () => listeners.delete(listener);
+};
+
+export const getReportSyncSnapshot = (): ReportSyncSnapshot => snapshot;
