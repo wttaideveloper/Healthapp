@@ -3,7 +3,7 @@
   "description": "Health Age desktop app",
   "author": "Wisdom Tooth Technologies",
   "license": "0BSD",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "main": "index.ts",
   "scripts": {
     "test": "node --test src/components/utils/csvGenerator.test.ts src/components/utils/pdfBranding.test.ts src/components/utils/usageLimitCore.test.ts src/components/premiumCopy.test.ts src/components/utils/navigationBack.test.ts src/navigation/linking.test.ts src/components/utils/appVersionCompare.test.ts src/components/utils/updateCheckCore.test.ts",
