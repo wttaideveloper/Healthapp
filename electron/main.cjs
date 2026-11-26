@@ -5,6 +5,7 @@ const path = require("path");
 const { registerReportPdfIpc, cleanupStaleShareFiles } = require("./reportPdf.cjs");
 const historyRecovery = require("./historyRecovery.cjs");
 const { registerHistoryRecoveryIpc } = historyRecovery;
+const { registerAppInfoIpc } = require("./appInfo.cjs");
 const { resolveDistFile, isAppRoute } = require("./staticPaths.cjs");
 const {
   SECURITY_HEADERS,
@@ -441,6 +442,11 @@ if (!hasSingleInstanceLock) {
       getAppOrigin: () => appOrigin
     });
     registerHistoryRecoveryIpc({
+      getMainWindow: () => activeWindow,
+      getAppOrigin: () => appOrigin
+    });
+    // Installed version and distribution channel for the app update check (read-only).
+    registerAppInfoIpc({
       getMainWindow: () => activeWindow,
       getAppOrigin: () => appOrigin
     });

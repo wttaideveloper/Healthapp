@@ -8,6 +8,8 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SubscriptionProvider } from "./src/context/subScriptionContext";
 import { AuthProvider } from "./src/context/authContext";
 import { ReportSyncProvider } from "./src/context/reportSyncContext";
+import { UpdateCheckProvider } from "./src/context/updateCheckContext";
+import UpdateNotice from "./src/components/UpdateNotice";
 import { initDatabase } from "./src/components/utils/database";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Text, View, ActivityIndicator } from "react-native";
@@ -159,6 +161,8 @@ const App: React.FC = () => {
             </View>
           ) : null}
           <ErrorBoundary>
+            {/* App update check: background only, renders no UI and blocks nothing. */}
+            <UpdateCheckProvider>
             <AuthProvider>
               <ReportSyncProvider>
               <SubscriptionProvider>
@@ -175,6 +179,9 @@ const App: React.FC = () => {
               </SubscriptionProvider>
               </ReportSyncProvider>
             </AuthProvider>
+            {/* One update notice for the whole app, above every screen; never blocks anything. */}
+            <UpdateNotice />
+            </UpdateCheckProvider>
           </ErrorBoundary>
           <WebPreloader visible={showWebPreloader} />
         </SafeAreaView>

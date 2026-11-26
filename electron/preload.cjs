@@ -15,6 +15,7 @@ const HISTORY_RECOVERY_STATUS_CHANNEL = "healthage:history-recovery:status";
 const HISTORY_RECOVERY_SCAN_CHANNEL = "healthage:history-recovery:scan";
 const HISTORY_RECOVERY_FETCH_CHANNEL = "healthage:history-recovery:fetch";
 const HISTORY_RECOVERY_MARK_IMPORTED_CHANNEL = "healthage:history-recovery:mark-imported";
+const APP_INFO_CHANNEL = "healthage:app-info:get";
 
 // Recovery arguments are reduced to plain strings / an integer before they cross the bridge; the
 // main process validates them again and decides eligibility itself.
@@ -55,6 +56,11 @@ contextBridge.exposeInMainWorld("healthAgeDesktop", {
   },
   pdfDownload: {
     save: (input) => ipcRenderer.invoke(PDF_DOWNLOAD_SAVE_CHANNEL, toDownloadPayload(input)),
+  },
+  // Installed version, OS, CPU architecture and distribution channel, for the app update check
+  // (see electron/appInfo.cjs). Read-only and takes no arguments.
+  app: {
+    getInfo: () => ipcRenderer.invoke(APP_INFO_CHANNEL),
   },
   // History saved by earlier desktop versions (see electron/historyRecovery.cjs). `summary` and
   // `status` only ever return counts/progress; the records come back from `fetch`, and only after

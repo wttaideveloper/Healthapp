@@ -6,6 +6,7 @@ import { RootStackParamList } from "../navigation/AppNavigator";
 import Font from "../components/CustomisedFont";
 import { CORE_MEDICAL_SOURCES, getLocalizedSource } from "../components/utils/medicalSources";
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
+import AppUpdateSection from "../components/AppUpdateSection";
 
 type AboutAppScreenProps = {
   navigation: StackNavigationProp<RootStackParamList>;
@@ -46,6 +47,7 @@ const AboutAppScreen: React.FC<AboutAppScreenProps> = ({ navigation }) => {
             </TouchableOpacity>
           </View>
         </View>
+        <AppUpdateSection />
         <View style={styles.sourcesContainer}>
           <Text style={styles.sourcesTitle}>{t("Rs_MedicalSources")}</Text>
           {CORE_MEDICAL_SOURCES.map((rawSource) => {
