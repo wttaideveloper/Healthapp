@@ -435,7 +435,7 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
           style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
         />
         <TouchableOpacity
-          onPress={() => goBackOrFallback(navigation, { name: "Main" })}
+          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} onPress={() => goBackOrFallback(navigation, { name: "Main" })}
           style={{
             flexDirection: "row",
             gap: 4,
@@ -485,6 +485,8 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
       <Modal
         isVisible={downloadModal}
         onBackdropPress={() => setDownloadModal(false)}
+        // Android Back closes the sheet; react-native-modal ignores it without this.
+        onBackButtonPress={() => setDownloadModal(false)}
         onSwipeComplete={() => setDownloadModal(false)}
         swipeDirection="down"
         style={styles.modal}

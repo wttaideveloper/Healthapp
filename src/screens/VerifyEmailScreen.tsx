@@ -96,6 +96,11 @@ const VerifyEmailScreen: React.FC<VerifyEmailProps> = ({ route, navigation }) =>
           style={styles.input}
           value={code}
           onChangeText={setCode}
+          // Enter on desktop / Go on a phone keyboard submits, like the button below.
+          returnKeyType="go"
+          onSubmitEditing={() => {
+            if (!isLoading) void onVerify();
+          }}
           placeholder={t("sixDigitCode")}
           placeholderTextColor="#8b909b"
           keyboardType="number-pad"

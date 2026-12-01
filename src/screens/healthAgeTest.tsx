@@ -34,12 +34,37 @@ import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/
 import { type ValidationError } from "../components/utils/localizedValidation";
 import { useResponsiveLayout } from "../components/utils/layout";
 import {
-  discardAssessmentDraft,
-  useAssessmentDraftField,
-} from "../components/utils/assessmentDraft";
+  ASSESSMENT_DRAFT_GROUP,
+  discardRouteDraftGroup,
+  useDiscardDraftWhenRouteRemoved,
+  useRouteDraft,
+} from "../components/utils/screenDraft";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type HealthAgeTestProps = DrawerScreenProps<DrawerParamList, "healthAgeTest">;
+
+// The form's empty answers. Same defaults as before they moved into the route draft.
+const createInitialFormValues = () => ({
+  name: "",
+  age: "",
+  gender: "",
+  height_Ft: "",
+  height_In: "",
+  height_Cm: "",
+  weight_Kg: "",
+  weight_Lb: "",
+  weight_Lb_points: "",
+  weight_Kg_points: "",
+  waist_Circumference_In: "32",
+  waist_Circumference_In_points: "",
+  waist_Circumference_Cm: "",
+  waist_Circumference_Cm_points: "",
+  blood_pressure_sys: "",
+  blood_pressure_dia: "",
+  blood_glucose_mg: "",
+  blood_glucose_mmol: "",
+  blood_glucose_mmol_points: "",
+});
 
 const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   const MIN_AGE = 16;
@@ -56,6 +81,16 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   // unresponsive on web: this was the only path it took at step 1. Native keeps the
   // platform Alert it already had; web shows the in-app modal declared below instead.
   const [showExitConfirm, setShowExitConfirm] = React.useState(false);
+  // Leaving the form for Home. pop: return to the Home already at the bottom of a stack (desktop
+  // shell) instead of pushing another Home on top and leaving this form orphaned beneath it. The
+  // mobile drawer ignores pop and simply switches to Home, but keeps the assessment screens mounted,
+  // so their drafts are discarded here: the exit prompt says the entered data will be lost, and an
+  // abandoned assessment must not reappear in the next one.
+  const goHome = () => {
+    navigation.navigate("Main", undefined, { pop: true });
+    discardRouteDraftGroup(ASSESSMENT_DRAFT_GROUP);
+  };
+
   const confirmExit = () => {
     if (Platform.OS === "web") {
       setShowExitConfirm(true);
@@ -68,7 +103,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
         { text: t("Hs_Cancel"), style: "cancel" },
         {
           text: t("home"),
-          onPress: () => navigation.navigate("Main"), // Or replace('Main')
+          onPress: () => goHome(),
         },
       ],
       { cancelable: true }
@@ -93,42 +128,27 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   const [habitScore, setHabitScore] = React.useState("8");
   const [healthAge, setHealthAge] = React.useState<number | null>(null);
 
-  // The current question and every entered value live in the assessment draft for this form's
-  // route, not in this component: resizing the window across the desktop/mobile shell breakpoint
-  // remounts this screen, which used to reset it to the first question with every field empty.
-  // The route key survives that remount, so the form reads its answers back. Initial values are in
-  // assessmentDraft.ts (unchanged from the useState defaults that used to be here).
+  // The current question and every entered value live in this route's draft, not in component
+  // state: resizing the window across the desktop/mobile shell breakpoint remounts this screen,
+  // which used to reset it to the first question with every field empty. See screenDraft.ts.
   const draftKey = route.key;
-  const [step, setStep] = useAssessmentDraftField(draftKey, "step");
-  const [value, setValue] = useAssessmentDraftField(draftKey, "value");
-  const [popup, setPopup] = useAssessmentDraftField(draftKey, "popup");
+  const [step, setStep] = useRouteDraft(draftKey, "step", 1);
+  const [value, setValue] = useRouteDraft(draftKey, "value", createInitialFormValues);
+  const [popup, setPopup] = useRouteDraft(draftKey, "popup", true);
   const [stepError, setStepError] = React.useState<ValidationError | null>(null);
-  const [selectedAge, setSelectedAge] = useAssessmentDraftField(draftKey, "selectedAge");
-  const [selectedHeightUnit, setSelectedHeightUnit] = useAssessmentDraftField(draftKey, "selectedHeightUnit");
-  const [selectedWeightUnit, setSelectedWeightUnit] = useAssessmentDraftField(draftKey, "selectedWeightUnit");
-  const [selectedWaistUnit, setSelectedWaistUnit] = useAssessmentDraftField(draftKey, "selectedWaistUnit");
-  const [selectedGlucoseUnit, setSelectedGlucoseUnit] = useAssessmentDraftField(draftKey, "selectedGlucoseUnit");
-  const [switchValue, setSwitchValue] = useAssessmentDraftField(draftKey, "switchValue");
+  const [selectedAge, setSelectedAge] = useRouteDraft(draftKey, "selectedAge", "");
+  const [selectedHeightUnit, setSelectedHeightUnit] = useRouteDraft(draftKey, "selectedHeightUnit", "ft in");
+  const [selectedWeightUnit, setSelectedWeightUnit] = useRouteDraft(draftKey, "selectedWeightUnit", "Lb");
+  const [selectedWaistUnit, setSelectedWaistUnit] = useRouteDraft(draftKey, "selectedWaistUnit", "In");
+  const [selectedGlucoseUnit, setSelectedGlucoseUnit] = useRouteDraft(draftKey, "selectedGlucoseUnit", "mg/dL");
+  const [switchValue, setSwitchValue] = useRouteDraft(draftKey, "switchValue", "fasting");
   const [pickerRefreshKey, setPickerRefreshKey] = React.useState(0);
-
-  // Leaving the form for good removes its route (popping back to an earlier screen, browser Back,
-  // a navigation reset), and its answers go with it, just as they did when they were this
-  // component's own state. A resize remount removes nothing, so the draft survives it. The draft is
-  // dropped on unmount rather than in beforeRemove itself so the form never blanks while it is
-  // still on screen leaving.
-  React.useEffect(() => {
-    let routeRemoved = false;
-    const unsubscribe = navigation.addListener("beforeRemove", () => {
-      routeRemoved = true;
-    });
-    return () => {
-      unsubscribe();
-      if (routeRemoved) {
-        discardAssessmentDraft(draftKey);
-      }
-    };
-  }, [navigation, draftKey]);
-  const restoredFromQuestionsRef = React.useRef(false);
+  useDiscardDraftWhenRouteRemoved(navigation, draftKey, ASSESSMENT_DRAFT_GROUP);
+  // The resume payload already applied, so the same params are not applied twice while they are
+  // being cleared. This used to be a once-only flag: the second time the user came back from the
+  // questions to the same form (always the same form on the mobile drawer, and on a desktop stack
+  // since Back now returns to it), the answers were not restored and the form showed an empty step 1.
+  const appliedResumeParamsRef = React.useRef<unknown>(null);
 
   const refreshPickersFromInput = () => {
     setPickerRefreshKey((prev) => prev + 1);
@@ -142,12 +162,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   React.useEffect(() => {
     const resumePayload = route.params;
     if (
-      restoredFromQuestionsRef.current ||
+      appliedResumeParamsRef.current === resumePayload ||
       !resumePayload?.resumeFromQuestions ||
       !resumePayload?.prefill
     ) {
       return;
     }
+    appliedResumeParamsRef.current = resumePayload;
 
     const prefill = resumePayload.prefill;
     const isImperialHeight = prefill.selectedHeightUnit === "ft in";
@@ -179,11 +200,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     if (prefill.selectedHeightUnit) setSelectedHeightUnit(prefill.selectedHeightUnit);
     if (prefill.selectedWeightUnit) setSelectedWeightUnit(prefill.selectedWeightUnit);
     if (prefill.selectedGlucoseUnit) setSelectedGlucoseUnit(prefill.selectedGlucoseUnit);
-    setSwitchValue(prefill.fasting === false ? "nonFasting" : "fasting");
+    // "postMeals" is the toggle's own second option. "nonFasting" matched neither option, so the
+    // toggle showed nothing selected after coming back from the questions (submitting was unaffected:
+    // anything but "fasting" counts as post-meal).
+    setSwitchValue(prefill.fasting === false ? "postMeals" : "fasting");
     setPopup(false);
     setStepError(null);
     setStep(resumePayload.resumeStep ?? 8);
-    restoredFromQuestionsRef.current = true;
     navigation.setParams({
       resumeFromQuestions: false,
       resumeStep: undefined,
@@ -460,7 +483,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 flex: 1,
                 maxWidth: 180,
                 minWidth: 120,
-                height: 136,
+                minHeight: 136, // grows with large text instead of clipping it
                 flexDirection: "column",
                 justifyContent: "center",
                 gap: 5,
@@ -490,7 +513,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 flex: 1,
                 maxWidth: 180,
                 minWidth: 120,
-                height: 136,
+                minHeight: 136, // grows with large text instead of clipping it
                 flexDirection: "column",
                 justifyContent: "center",
                 gap: 5,
@@ -2024,6 +2047,11 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               </View>
               <TouchableOpacity
                 onPress={() => setPopup(false)}
+                // 24px is too small to hit reliably on a phone: hitSlop makes it ~44px; the label
+                // gives screen readers (and keyboard users on desktop) a name for the icon.
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel={t("Fs_Close")}
                 style={{
                   position: "absolute",
                   top: 8,
@@ -2073,7 +2101,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               } else {
                 setPopup(true);
                 if (isWebDesktop) {
-                  navigation.navigate("Main");
+                  goHome();
                   return;
                 }
                 confirmExit();
@@ -2212,7 +2240,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               style={styles.exitConfirmHomeBtn}
               onPress={() => {
                 setShowExitConfirm(false);
-                navigation.navigate("Main");
+                goHome();
               }}
             >
               <Font text="home" style={styles.exitConfirmHomeText} />
@@ -2276,8 +2304,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 4,
+    // minHeight, not height: the label must not be clipped at large accessibility text sizes,
+    // and 44 is the minimum comfortable touch target.
     paddingHorizontal: 16,
-    height: 40,
+    minHeight: 44,
     borderWidth: 1,
     borderColor: "#0C9FD5",
     borderRadius: 999,
@@ -2293,7 +2323,7 @@ const styles = StyleSheet.create({
   },
   webNavBtn: {
     minWidth: 112,
-    height: 38,
+    minHeight: 40, // desktop (mouse); still grows with large text
     borderWidth: 1,
     borderColor: "#0C9FD5",
     borderRadius: 999,

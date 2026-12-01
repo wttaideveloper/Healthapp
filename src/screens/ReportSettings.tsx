@@ -30,11 +30,39 @@ import {
   updateImage,
 } from "../components/utils/reportService";
 import { useFocusEffect } from "@react-navigation/native";
+import { useTranslation } from "react-i18next";
+import { notify } from "../components/utils/notify";
+import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
 type ReportScreenProps = DrawerScreenProps<DrawerParamList, "ReportSettings">;
 const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
-  const [logoUri, setLogoUri] = React.useState<string | null>(null);
-  const [contactDetails, setContactDetails] = React.useState("");
-  const [addrDetails, setAddrDetails] = React.useState("");
+  const { t } = useTranslation();
+  // The edited values live in this route's draft, not component state, and `dirty` marks unsaved
+  // edits. Saved settings used to be reloaded on every focus, which threw away unsaved edits each
+  // time the user came back here, and on every remount caused by resizing a Mac window across the
+  // desktop/mobile breakpoint. See screenDraft.ts.
+  const draftKey = route.key;
+  useDiscardDraftWhenRouteRemoved(navigation, draftKey);
+  const [logoUri, setLogoUriDraft] = useRouteDraft<string | null>(draftKey, "logoUri", null);
+  const [contactDetails, setContactDetailsDraft] = useRouteDraft(draftKey, "contactDetails", "");
+  const [addrDetails, setAddrDetailsDraft] = useRouteDraft(draftKey, "addrDetails", "");
+  const [dirty, setDirty] = useRouteDraft(draftKey, "dirty", false);
+  const dirtyRef = React.useRef(dirty);
+  dirtyRef.current = dirty;
+  const savingRef = React.useRef(false);
+
+  // User edits mark the form as having unsaved changes; loading saved settings does not.
+  const setLogoUri = (value: string | null) => {
+    setLogoUriDraft(value);
+    setDirty(true);
+  };
+  const setContactDetails = (value: string) => {
+    setContactDetailsDraft(value);
+    setDirty(true);
+  };
+  const setAddrDetails = (value: string) => {
+    setAddrDetailsDraft(value);
+    setDirty(true);
+  };
 
   // Pick an image from gallery
   const pickImage = async () => {
@@ -145,22 +173,42 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   // };
 
   const saveReportSettings = async () => {
-    await saveSettings(contactDetails, addrDetails, logoUri);
-    alert("Details Saved!");
-    await fetchReportSettings();
-    // Get settings
+    // The ref blocks a second tap while the save is still running.
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      await saveSettings(contactDetails, addrDetails, logoUri as any); // unchanged: null clears the logo
+      setDirty(false);
+      notify(t("reportSettingsSaved"));
+      await fetchReportSettings();
+    } catch (error) {
+      // Was unhandled: a failed save gave no message at all.
+      console.error("Could not save report settings:", error);
+      notify(t("errorTitle"), t("reportSettingsSaveFailed"));
+    } finally {
+      savingRef.current = false;
+    }
   };
 
   const fetchReportSettings = async () => {
-    const currentSettings = await getSettings();
-    setContactDetails(currentSettings.phoneNumber);
-    setAddrDetails(currentSettings.address);
-    setLogoUri(currentSettings.image || null);
-    console.log(currentSettings, "currentSettings");
+    try {
+      // No settings row yet reads as null: show empty fields instead of failing.
+      const currentSettings = (await getSettings()) as
+        | { phoneNumber?: string | null; address?: string | null; image?: string | null }
+        | null;
+      setContactDetailsDraft(currentSettings?.phoneNumber ?? "");
+      setAddrDetailsDraft(currentSettings?.address ?? "");
+      setLogoUriDraft(currentSettings?.image || null);
+    } catch (error) {
+      console.warn("Could not load report settings:", error);
+    }
   };
   useFocusEffect(
     useCallback(() => {
-      fetchReportSettings();
+      // Unsaved edits win over what is stored: reload only when there are none.
+      if (!dirtyRef.current) {
+        fetchReportSettings();
+      }
     }, [])
   );
 
@@ -188,7 +236,7 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                 style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
               ></Font>
               <TouchableOpacity
-                onPress={() => goBackOrFallback(navigation, { name: "Main" })}
+                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} onPress={() => goBackOrFallback(navigation, { name: "Main" })}
                 style={{
                   flexDirection: "row",
                   gap: 4,
@@ -250,7 +298,7 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                   >
                     <Font
                       style={{ fontSize: 16, fontWeight: 400 }}
-                      text={"Upload your logo"}
+                      text={"uploadLogo"}
                     ></Font>
                     <View
                       style={[
@@ -338,14 +386,14 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
 
               <CustomInput
                 title="Is_Address"
-                placeHolder="Enter Address"
+                placeHolder={t("enterAddress")}
                 value={addrDetails}
                 onChangeText={(val) => setAddrDetails(val)}
               ></CustomInput>
               <CustomInput
                 title="Is_Phone"
                 type="phone-pad"
-                placeHolder="Enter Phone Number"
+                placeHolder={t("enterPhone")}
                 value={contactDetails}
                 onChangeText={(val) => setContactDetails(val)}
               ></CustomInput>

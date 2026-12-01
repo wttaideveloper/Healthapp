@@ -26,7 +26,7 @@ import { useTranslation } from "react-i18next";
 import { calculateBMIValues } from "../components/utils/BmiCalculation";
 import { CommonActions, useFocusEffect } from "@react-navigation/native";
 import { previousRouteName, REPORT_RETURN_ROUTES } from "../components/utils/navigationBack";
-import { notify } from "../components/utils/notify";
+import { confirmDialog, notify } from "../components/utils/notify";
 import { isRTL } from "../components/utils/rtl";
 import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
 import {
@@ -183,13 +183,13 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     try {
       const supported = await Linking.canOpenURL(url);
       if (!supported) {
-        Alert.alert(t("Error"), "Unable to open link");
+        notify(t("Error"), t("unableToOpenLink"));
         return;
       }
       await Linking.openURL(url);
     } catch (error) {
       console.error("Failed to open URL:", error);
-      Alert.alert(t("Error"), "Unable to open link");
+      notify(t("Error"), t("unableToOpenLink"));
     }
   };
 
@@ -645,26 +645,34 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const SharePDF = () => runPdfExport("share");
 
   // Back handler is registered via useFocusEffect above.
-  const handleDeleteCurrentReport = React.useCallback(() => {
-    if (!reportId) return;
-    Alert.alert(t("deleteReport"), t("deleteReportConfirm"), [
-      { text: t("Hs_Cancel"), style: "cancel" },
-      {
-        text: t("Hs_Delete"),
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await deleteReports([reportId]);
-            navigation.navigate("HistoryScreen");
-          } catch (error) {
-            console.error("Failed to delete report:", error);
-            notify(t("errorTitle"), t("historyDeleteFailed", {
-              defaultValue: "The report could not be deleted. Nothing was changed. Please try again.",
-            }));
-          }
-        },
-      },
-    ]);
+  // confirmDialog rather than Alert.alert: on web/Electron Alert.alert shows nothing and never runs
+  // its buttons, so Delete did nothing there. The ref stops a second click (or a second dialog)
+  // from starting another delete while one is in progress.
+  const deletingReportRef = React.useRef(false);
+  const handleDeleteCurrentReport = React.useCallback(async () => {
+    if (!reportId || deletingReportRef.current) return;
+    deletingReportRef.current = true;
+    try {
+      const confirmed = await confirmDialog({
+        title: t("deleteReport"),
+        message: t("deleteReportConfirm"),
+        confirmText: t("Hs_Delete"),
+        cancelText: t("Hs_Cancel"),
+        destructive: true,
+      });
+      if (!confirmed) return;
+      await deleteReports([reportId]);
+      // pop: return to the History this report was opened from (removing the deleted report
+      // from the history) instead of pushing a new History above it. The drawer ignores pop.
+      navigation.navigate("HistoryScreen", undefined, { pop: true });
+    } catch (error) {
+      console.error("Failed to delete report:", error);
+      notify(t("errorTitle"), t("historyDeleteFailed", {
+        defaultValue: "The report could not be deleted. Nothing was changed. Please try again.",
+      }));
+    } finally {
+      deletingReportRef.current = false;
+    }
   }, [navigation, reportId, t]);
 
   return (
@@ -692,7 +700,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity
-            onPress={closeReport}
+            hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} onPress={closeReport}
             style={{
               flexDirection: "row",
               gap: 4,

@@ -22,6 +22,9 @@ import {
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
 import { useTranslation } from "react-i18next";
 import { PRO_FEATURE_KEYS } from "../components/proFeatures";
+// This screen only runs on web/Electron, where Alert.alert shows nothing: messages go through
+// notify (window.alert) so sign-in prompts and checkout errors are actually seen.
+import { notify } from "../components/utils/notify";
 
 const PENDING_STRIPE_CHECKOUT_KEY = "pending_stripe_checkout_started_at";
 
@@ -49,26 +52,25 @@ const PurchaseScreenWeb: React.FC = () => {
         try {
             await Linking.openURL(url);
         } catch {
-            Alert.alert(t("unableToOpenLink"), url);
+            notify(t("unableToOpenLink"), url);
         }
     };
 
+    // Status messages come from the translation bundles (they were English in every language).
     const describeEntitlement = React.useCallback((status: SubscriptionStatus | null): string => {
-        if (!accessToken) return "Please sign in to check subscription access.";
-        if (!status) return "Could not read entitlement status from the backend.";
+        if (!accessToken) return t("signInRequired");
+        if (!status) return t("subscriptionStatusUnreadable");
         if (status.isValid) {
-            const source = status.source === "individual_stripe"
-                ? "Stripe subscription"
-                : status.source === "workspace"
-                    ? "workspace"
-                    : status.source ?? "entitlement";
-            return `Access is active via ${source}.`;
+            return status.source === "workspace"
+                ? t("workspaceAccessActive")
+                : t("subscriptionActiveUnlocked");
         }
 
+        // The provider's own status (a technical value) is kept, untranslated, in brackets.
         return status.providerStatus
-            ? `No active access yet. Backend status: ${status.providerStatus}.`
-            : "No active access yet. If Stripe checkout just completed, wait a moment and refresh again.";
-    }, [accessToken]);
+            ? `${t("noAccessYet")} (${status.providerStatus})`
+            : t("noAccessYet");
+    }, [accessToken, t]);
 
     const refreshAccessStatus = React.useCallback(async (): Promise<SubscriptionStatus | null> => {
         if (!accessToken) {
@@ -99,8 +101,8 @@ const PurchaseScreenWeb: React.FC = () => {
 
                 setNotice(
                     attempt === 0
-                        ? "Waiting for Stripe to confirm your subscription..."
-                        : `Waiting for Stripe confirmation... (${attempt + 1}/${maxAttempts})`
+                        ? t("waitingForStripe")
+                        : `${t("waitingForStripe")} (${attempt + 1}/${maxAttempts})`
                 );
                 await new Promise((resolve) => setTimeout(resolve, delayMs));
             }
@@ -110,18 +112,26 @@ const PurchaseScreenWeb: React.FC = () => {
         } finally {
             setIsPollingStripe(false);
         }
-    }, [accessToken, describeEntitlement, refreshAccessStatus]);
+    }, [accessToken, describeEntitlement, refreshAccessStatus, t]);
 
     useEffect(() => {
         const init = async () => {
-            const status = await refreshAccessStatus();
-            if (status?.isValid && typeof window !== "undefined") {
-                window.localStorage.removeItem(PENDING_STRIPE_CHECKOUT_KEY);
+            try {
+                const status = await refreshAccessStatus();
+                if (status?.isValid && typeof window !== "undefined") {
+                    window.localStorage.removeItem(PENDING_STRIPE_CHECKOUT_KEY);
+                }
+            } catch (e) {
+                // Offline or backend unavailable: show the page (its Refresh access button can retry)
+                // instead of a spinner that never ends.
+                console.warn("Could not load subscription status:", e);
+                setNotice(describeEntitlement(null));
+            } finally {
+                setIsLoading(false);
             }
-            setIsLoading(false);
         };
         init();
-    }, [refreshAccessStatus]);
+    }, [refreshAccessStatus, describeEntitlement]);
 
     useEffect(() => {
         if (typeof window === "undefined") return;
@@ -147,60 +157,73 @@ const PurchaseScreenWeb: React.FC = () => {
             Date.now() - pendingStartedAt < 10 * 60 * 1000;
 
         if (didReturnFromStripe || hasRecentPendingCheckout) {
-            setNotice("Verifying your latest billing status...");
+            setNotice(t("verifyingBillingStatus"));
             pollStripeEntitlement().catch(() => {
-                setNotice("Could not verify billing status. Please refresh access.");
+                setNotice(t("billingStatusUnverified"));
             });
             return;
         }
 
         if (didCancel) {
-            setNotice("Checkout was canceled. Your access is unchanged.");
+            setNotice(t("checkoutCanceled"));
         }
     }, [pollStripeEntitlement]);
 
-    const handleStripeSubscribe = async () => {
-        if (!accessToken) return Alert.alert(t("loginRequired"), t("pleaseSignInToUpgrade"));
+    // One action at a time. `actionLoading` only disables the buttons after a re-render; the ref
+    // changes synchronously, so a fast double click cannot start two checkout or billing-portal
+    // sessions in the meantime.
+    const actionLockRef = React.useRef(false);
+    const runExclusive = async (action: () => Promise<void>) => {
+        if (actionLockRef.current) return;
+        actionLockRef.current = true;
         setActionLoading(true);
         try {
-            await startStripeCheckout(accessToken);
-        } catch (e) {
-            const message = e instanceof Error ? e.message : "Could not initiate checkout.";
-            Alert.alert(t("errorTitle"), message);
+            await action();
         } finally {
+            actionLockRef.current = false;
             setActionLoading(false);
         }
+    };
+
+    const handleStripeSubscribe = async () => {
+        if (!accessToken) return notify(t("loginRequired"), t("pleaseSignInToUpgrade"));
+        await runExclusive(async () => {
+            try {
+                await startStripeCheckout(accessToken);
+            } catch (e) {
+                const message = e instanceof Error ? e.message : t("actionFailed");
+                notify(t("errorTitle"), message);
+            }
+        });
     };
 
     const handleManageBilling = async () => {
-        if (!accessToken) return Alert.alert(t("loginRequired"), t("pleaseSignInToManageBilling"));
-        setActionLoading(true);
-        try {
-            if (subscriptionSource === "workspace") {
-                await refreshSubscription(true);
-                return;
-            }
+        if (!accessToken) return notify(t("loginRequired"), t("pleaseSignInToManageBilling"));
+        await runExclusive(async () => {
+            try {
+                if (subscriptionSource === "workspace") {
+                    await refreshSubscription(true);
+                    return;
+                }
 
-            await startStripePortal(accessToken);
-        } catch (e) {
-            const message = e instanceof Error ? e.message : "Could not open billing portal.";
-            Alert.alert(t("errorTitle"), message);
-        } finally {
-            setActionLoading(false);
-        }
+                await startStripePortal(accessToken);
+            } catch (e) {
+                const message = e instanceof Error ? e.message : t("actionFailed");
+                notify(t("errorTitle"), message);
+            }
+        });
     };
 
     const handleRefreshAccess = async () => {
-        setActionLoading(true);
-        try {
-            const status = await refreshAccessStatus();
-            setNotice(describeEntitlement(status));
-        } catch (e) {
-            const message = e instanceof Error ? e.message : "Could not refresh access.";
-            Alert.alert(t("errorTitle"), message);
-        } finally {
-            setActionLoading(false);
-        }
+        await runExclusive(async () => {
+            try {
+                const status = await refreshAccessStatus();
+                setNotice(describeEntitlement(status));
+            } catch (e) {
+                const message = e instanceof Error ? e.message : t("actionFailed");
+                notify(t("errorTitle"), message);
+            }
+        });
     };
 
     if (isLoading) {
@@ -247,14 +270,14 @@ const PurchaseScreenWeb: React.FC = () => {
                         <View style={styles.activeContainer}>
                             <Text style={styles.activeText}>
                                 {subscriptionSource === "workspace"
-                                    ? "Workspace access is active"
-                                    : "Your subscription is active"}
+                                    ? t("workspaceAccessActive")
+                                    : t("subscriptionActive")}
                             </Text>
                             <Text style={styles.statusText}>
-                                Source: {subscriptionSource}
-                                {providerStatus ? ` • Status: ${providerStatus}` : ""}
-                                {expiryDate ? ` • Until ${expiryDate.toLocaleDateString()}` : ""}
-                                {!autoRenewing && expiryDate ? " • Ends this period" : ""}
+                                {t("Rs_Source")}: {subscriptionSource}
+                                {providerStatus ? ` • ${t("statusLabel")}: ${providerStatus}` : ""}
+                                {expiryDate ? ` • ${t("activeUntil", { date: expiryDate.toLocaleDateString() })}` : ""}
+                                {!autoRenewing && expiryDate ? ` • ${t("endsThisPeriod")}` : ""}
                             </Text>
                             {workspace ? (
                                 <Text style={styles.workspaceText}>
@@ -262,7 +285,7 @@ const PurchaseScreenWeb: React.FC = () => {
                                 </Text>
                             ) : null}
                             <Button
-                                title={subscriptionSource === "workspace" ? "Refresh Access" : "Manage Billing"}
+                                title={subscriptionSource === "workspace" ? "refreshAccess" : "manageBilling"}
                                 onPress={handleManageBilling}
                                 style={styles.manageBtn}
                                 disabled={actionLoading}
@@ -281,7 +304,7 @@ const PurchaseScreenWeb: React.FC = () => {
                                 disabled={actionLoading}
                             >
                                 <Text style={styles.subscribeBtnText}>
-                                    {actionLoading ? "Processing..." : "Subscribe with Stripe"}
+                                    {actionLoading ? t("processing") : t("subscribeWithStripe")}
                                 </Text>
                             </TouchableOpacity>
                             <TouchableOpacity

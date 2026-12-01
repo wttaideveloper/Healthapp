@@ -66,6 +66,8 @@ const FilterModal: React.FC<FilterModalProps> = ({
     <Modal
       isVisible={isModalVisible}
       onBackdropPress={toggleModal}
+      // Android Back and web Escape close the sheet; react-native-modal ignores both without this.
+      onBackButtonPress={toggleModal}
       onSwipeComplete={toggleModal}
       swipeDirection="down"
       style={styles.modal}

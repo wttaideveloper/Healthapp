@@ -16,6 +16,7 @@ import { useSubscription } from "../context/subScriptionContext";
 import { useAuth } from "../context/authContext";
 import { clearCachedSubscriptionStatus } from "./utils/purchase";
 import { startEnd } from "./utils/rtl";
+import { notify } from "./utils/notify";
 
 export const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (
   props
@@ -33,8 +34,15 @@ export const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (
       (parent as any)?.navigate?.("SignIn");
       return;
     }
-    await signOut();
-    await clearCachedSubscriptionStatus();
+    try {
+      await signOut();
+      await clearCachedSubscriptionStatus();
+    } catch (error) {
+      // Was unhandled: the drawer stayed open with no message.
+      console.error("Sign-out failed:", error);
+      notify(t("errorTitle"), t("unableToSignOut"));
+      return;
+    }
     props.navigation.closeDrawer();
     props.navigation.navigate("Main");
   };
@@ -113,7 +121,7 @@ export const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (
         ></Image>
         <Image source={icons.drawerLogo} style={[styles.overlayImage, startEnd({ start: 30 })]} />
         <TouchableOpacity style={[styles.headerLogoutBtn, startEnd({ end: 14 })]} onPress={handleLogout}>
-          <Text style={styles.headerLogoutText}>{isAuthenticated ? "Logout" : "Login"}</Text>
+          <Text style={styles.headerLogoutText}>{isAuthenticated ? t("signOut") : t("signIn")}</Text>
         </TouchableOpacity>
       </View>
 
@@ -208,7 +216,7 @@ export const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (
 
         <TouchableOpacity style={styles.drawerItem} onPress={handleLogout}>
           <Image source={icons.changeLanguage} style={{ width: 20, height: 20 }} />
-          <Text style={styles.logoutInlineText}>{isAuthenticated ? "Logout" : "Login"}</Text>
+          <Text style={styles.logoutInlineText}>{isAuthenticated ? t("signOut") : t("signIn")}</Text>
         </TouchableOpacity>
         <View style={styles.separator} />
       </View>

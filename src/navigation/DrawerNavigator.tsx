@@ -27,6 +27,8 @@ import FilterScreen from "../screens/FilterScreen";
 import { useSubscription } from "../context/subScriptionContext";
 import AboutAppScreen from "../screens/AboutAppScreen";
 import HomeScreen from "../screens/HomeScreen";
+import AccountScreen from "../screens/AccountScreen";
+import { Ionicons } from "@expo/vector-icons";
 import UpgradeModal from "../components/upgradeModal";
 import { useAuth } from "../context/authContext";
 import i18n from "../components/i18n";
@@ -36,6 +38,15 @@ import { useTranslation } from "react-i18next";
 import { flipIcon, startEnd, switchLanguage, useDirection } from "../components/utils/rtl";
 import { isMacCatalyst } from "../components/utils/platform";
 import { SELECTABLE_LANGUAGES } from "../components/utils/languages";
+import { CommonActions } from "@react-navigation/native";
+import { pruneRouteDrafts } from "../components/utils/screenDraft";
+import { notify } from "../components/utils/notify";
+import {
+  desktopStateFromMobile,
+  markShellSwitch,
+  mobileStateFromDesktop,
+  type ShellState,
+} from "./shellRoutes";
 
 export type DrawerParamList = {
   Main: undefined;
@@ -122,6 +133,8 @@ export type DrawerParamList = {
     };
   };
   FilterScreen: undefined;
+  /** Desktop shell only: the account (profile) screen; on mobile it is the Account bottom tab. */
+  Account: undefined;
   ReportScreen: {
     age: string;
     answers: { questionId: number; text: string; points: number }[];
@@ -322,12 +335,11 @@ const WebShellHeader: React.FC<{
     (i18n.language ?? "en").split("-")[0].toLowerCase()
   );
   const languageCode = currentLanguage;
+  // The same endonym the language menu lists (only English and Hindi had one; every other
+  // language showed a bare code such as "TA").
   const languageLabel =
-    languageCode === "en"
-      ? "English"
-      : languageCode === "hi"
-      ? "हिन्दी"
-      : languageCode.toUpperCase();
+    SELECTABLE_LANGUAGES.find((language) => language.code === languageCode)?.name ??
+    languageCode.toUpperCase();
 
   const [reportsOpen, setReportsOpen] = React.useState(false);
   const [languageOpen, setLanguageOpen] = React.useState(false);
@@ -339,12 +351,17 @@ const WebShellHeader: React.FC<{
   const isHistoryActive = currentRouteName === "HistoryScreen";
   const isAboutActive = currentRouteName === "AboutAppScreen";
   const isReportsActive = currentRouteName === "PrintScreen" || currentRouteName === "ReportSettings";
+  const isAccountActive = currentRouteName === "Account";
   const languageOptions = SELECTABLE_LANGUAGES.map(({ code, name }) => ({ code, label: name }));
 
   const goRoot = (name: string, params?: any) => {
     setReportsOpen(false);
     setLanguageOpen(false);
-    navigation.navigate(name, params);
+    // pop: go back to the screen if it is already in the stack (Home always is, at the bottom).
+    // React Navigation 7's plain navigate pushes another copy instead, so every navbar click
+    // grew the stack (Home > form > Home > Purchase > Home...), kept every copy mounted, and made
+    // Back walk through the duplicates.
+    navigation.navigate(name, params, { pop: true });
   };
 
   const goReports = (routeName: "PrintScreen" | "ReportSettings", params?: any) => {
@@ -367,6 +384,8 @@ const WebShellHeader: React.FC<{
       goRoot("Main");
     } catch (error) {
       console.error("Web logout failed:", error);
+      // Same message as the Account screen; failing silently looked like a dead button.
+      notify(t("errorTitle"), t("unableToSignOut"));
     }
   };
 
@@ -533,7 +552,40 @@ const WebShellHeader: React.FC<{
 
         <View style={[webStyles.right, compact ? webCompact.right : null]}>
           <TouchableOpacity style={webStyles.logoutPillBtn} onPress={handleLogout}>
-            <Text style={webStyles.logoutPillText}>{isAuthenticated ? "Logout" : "Login"}</Text>
+            <Text style={webStyles.logoutPillText}>{isAuthenticated ? t("signOut") : t("signIn")}</Text>
+          </TouchableOpacity>
+          {/* Profile entry: avatar + "Profile", so it is obvious where the profile is (a bare
+              avatar was not). The avatar used to sit inside the language pill and only opened the
+              language menu. goRoot's pop returns to an open profile instead of stacking another
+              copy. In the compact header (below 1040px) only the avatar fits; if the full header
+              is ever too tight (long translations) the label is shortened with "..." rather than
+              pushing the header into horizontal scrolling. */}
+          <TouchableOpacity
+            style={[
+              webStyles.accountBtn,
+              compact ? webStyles.accountBtnCompact : null,
+              isAccountActive ? webStyles.accountBtnActive : null,
+            ]}
+            onPress={() => goRoot("Account")}
+            accessibilityRole="button"
+            accessibilityLabel={t("profile")}
+            accessibilityState={{ selected: isAccountActive }}
+          >
+            <View style={webStyles.avatar}>
+              {isAuthenticated ? (
+                <Text style={webStyles.avatarText} maxFontSizeMultiplier={1.3}>{initial}</Text>
+              ) : (
+                <Ionicons name="person" size={14} color="#FFFFFF" />
+              )}
+            </View>
+            {compact ? null : (
+              <Text
+                style={[webStyles.accountText, isAccountActive ? webStyles.accountTextActive : null]}
+                numberOfLines={1}
+              >
+                {t("profile")}
+              </Text>
+            )}
           </TouchableOpacity>
           <View style={webStyles.dropdownWrap as any}>
             <TouchableOpacity
@@ -542,11 +594,10 @@ const WebShellHeader: React.FC<{
                 setReportsOpen(false);
                 setLanguageOpen((v) => !v);
               }}
+              accessibilityRole="button"
+              accessibilityLabel={t("selectLanguage")}
             >
-              <View style={webStyles.avatar}>
-                <Text style={webStyles.avatarText}>{initial}</Text>
-              </View>
-              <Text style={webStyles.langText}>{languageLabel}</Text>
+              <Text style={webStyles.langText} numberOfLines={1}>{languageLabel}</Text>
               <Text style={webStyles.caret}>▼</Text>
             </TouchableOpacity>
             {languageOpen ? (
@@ -652,67 +703,81 @@ const WebInterestScreen = wrap(InterestScreen as any);
 const WebReportScreen = wrap(ReportScreen as any);
 const WebGroupDetailsScreen = wrap(GroupDetailsScreen as any);
 const WebFilterScreen = wrap(FilterScreen as any);
-
-// Minimal view of the nested navigation state that DrawerNavigator receives on route.state.
-type NestedNavigationState = {
-  index?: number;
-  routes: { name: string; key?: string; params?: object; state?: NestedNavigationState }[];
-};
-
-/** The assessment form (healthAgeTest) route to reopen in the desktop shell. */
-type AssessmentRouteToReopen = { key: string; params?: object };
+const WebAccountScreen = wrap(AccountScreen as any);
 
 /**
- * The assessment form, when it is the screen open inside the mobile shell's drawer.
- *
- * When the window grows from the mobile shell into the desktop shell, the desktop stack takes over
- * the mobile Stack's state but keeps only the routes it also has. The drawer lives inside the
- * mobile Stack's "Drawer" route, which the desktop stack does not have, so a form opened there was
- * dropped and the user landed on Home. Returning the form's route key and params lets the desktop
- * shell reopen that same form, and the same key lets the form find its in-progress answers again
- * (utils/assessmentDraft.ts). The opposite direction needs no help: the mobile Stack also has a
- * healthAgeTest route, so it keeps the desktop form's route (same key) by itself.
+ * After a shell switch, put the newly mounted shell's stack where the user was (state built by
+ * shellRoutes.ts). Mount-only on purpose: each shell's navigator is mounted afresh on every switch.
+ * `navRef` holds a navigation object of that stack by then (its screenOptions run while it renders),
+ * so the reset is handled by that stack itself. The reset is marked as a shell switch so screens
+ * moved by it keep their drafts (screenDraft.ts).
  */
-const findAssessmentInDrawer = (
-  state: NestedNavigationState | undefined
-): AssessmentRouteToReopen | null => {
-  if (!state?.routes?.length) return null;
-  // A stack's focused route is its last one when the state has no index yet.
-  const focused = state.routes[state.index ?? state.routes.length - 1];
-  if (focused?.name !== "Drawer") return null;
-
-  const drawer = focused.state;
-  if (!drawer || typeof drawer.index !== "number") return null;
-
-  const form = drawer.routes[drawer.index];
-  return form?.name === "healthAgeTest" && form.key
-    ? { key: form.key, params: form.params }
-    : null;
+const useRestoreAfterShellSwitch = (
+  navRef: React.MutableRefObject<any>,
+  restoreState: ShellState | null | undefined
+) => {
+  React.useEffect(() => {
+    const navigation = navRef.current;
+    if (!restoreState || !navigation) return;
+    const current: ShellState | undefined = navigation.getState?.();
+    let shown: ShellState | undefined = current;
+    // Already showing exactly that (typically Home -> Home): resetting would only remount it.
+    if (!sameTopLevelRoutes(current, restoreState)) {
+      shown = withCurrentKeys(current, restoreState);
+      navigation.dispatch(markShellSwitch(CommonActions.reset(shown as any)));
+    }
+    // Screens the switch did not carry over are gone without a navigation action (no beforeRemove
+    // fired for them); drop their in-memory drafts so nothing they held lingers.
+    pruneRouteDrafts(collectRouteKeys(shown));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 };
 
-const WebNavigator: React.FC<{ reopenAssessment?: AssessmentRouteToReopen | null }> = ({
-  reopenAssessment,
-}) => {
+/** Every route key in a (possibly nested) navigation state. */
+const collectRouteKeys = (state: ShellState | undefined, keys = new Set<string>()): Set<string> => {
+  state?.routes?.forEach((route) => {
+    if (route.key) keys.add(route.key);
+    collectRouteKeys(route.state, keys);
+  });
+  return keys;
+};
+
+/**
+ * Reuse the keys of routes the new shell already shows in the same place (usually Home at the
+ * bottom), so the reset keeps them mounted instead of creating them a second time.
+ */
+const withCurrentKeys = (current: ShellState | undefined, target: ShellState): ShellState => ({
+  ...target,
+  routes: target.routes.map((route, i) => {
+    const existing = current?.routes?.[i];
+    return route.key === undefined && existing?.name === route.name && existing.key
+      ? { ...route, key: existing.key }
+      : route;
+  }),
+});
+
+/** Same top-level route names (and keys, where the target names one) at the same focus. */
+const sameTopLevelRoutes = (current: ShellState | undefined, target: ShellState): boolean => {
+  if (!current?.routes || current.routes.length !== target.routes.length) return false;
+  if ((current.index ?? current.routes.length - 1) !== (target.index ?? target.routes.length - 1)) {
+    return false;
+  }
+  return target.routes.every((route, i) => {
+    const existing = current.routes[i];
+    return (
+      existing.name === route.name &&
+      (route.key === undefined || existing.key === route.key) &&
+      route.state === undefined
+    );
+  });
+};
+
+const WebNavigator: React.FC<{ restoreState?: ShellState | null }> = ({ restoreState }) => {
   const { isSubscribed } = useSubscription();
   const hasPremium = Boolean(isSubscribed);
   const [showUpgradeModal, setShowUpgradeModal] = React.useState(false);
   const navRef = React.useRef<any>(null);
-
-  // Reopen the assessment form that was open in the mobile shell when the window grew into this
-  // shell (see findAssessmentInDrawer). Mount-only on purpose: this navigator is mounted afresh on
-  // every switch into the desktop shell. navRef holds a navigation object of this stack by now
-  // (screenOptions runs while the stack renders), so the reset is handled by this stack itself.
-  React.useEffect(() => {
-    if (!reopenAssessment) return;
-    navRef.current?.reset({
-      index: 1,
-      routes: [
-        { name: "Main" },
-        { name: "healthAgeTest", key: reopenAssessment.key, params: reopenAssessment.params },
-      ],
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useRestoreAfterShellSwitch(navRef, restoreState);
 
   return (
     <>
@@ -751,6 +816,9 @@ const WebNavigator: React.FC<{ reopenAssessment?: AssessmentRouteToReopen | null
         <WebStack.Screen name="ReportScreen" component={WebReportScreen} />
         <WebStack.Screen name="GroupDetailsScreen" component={WebGroupDetailsScreen} />
         <WebStack.Screen name="FilterScreen" component={WebFilterScreen} />
+        {/* The account (profile) screen. On mobile it is the Account bottom tab, which the desktop
+            shell has no equivalent of, so it was unreachable on Windows/macOS. */}
+        <WebStack.Screen name="Account" component={WebAccountScreen} />
       </WebStack.Navigator>
 
       <UpgradeModal
@@ -758,7 +826,7 @@ const WebNavigator: React.FC<{ reopenAssessment?: AssessmentRouteToReopen | null
         onClose={() => setShowUpgradeModal(false)}
         navigationTo={() => {
           setShowUpgradeModal(false);
-          navRef.current?.navigate?.("Purchase");
+          navRef.current?.navigate?.("Purchase", undefined, { pop: true });
         }}
       />
     </>
@@ -1101,7 +1169,31 @@ const DrawerScreens: React.FC = () => {
     </Drawer.Navigator>
   );
 };
-const DrawerNavigator: React.FC<{ route?: { state?: NestedNavigationState } }> = ({ route }) => {
+type ShellScreenProps = {
+  navigation?: { getState?: () => ShellState | undefined };
+  route?: { key?: string };
+};
+
+/**
+ * The live navigation state of the shell (the navigator nested in this screen's route), read from
+ * the navigation container.
+ *
+ * NOT from the `route` prop: React Navigation hands screens a cached copy of their route with
+ * `state` removed (useRouteCache strips it in development builds, which is what `npm run web`
+ * runs), so `route.state` was always undefined there. Every shell switch then looked like "the
+ * user is on Home": the new shell was reset to Home (/Main) and the screens' drafts were pruned
+ * with it. navigation.getState() returns this navigator's own state, nested route states included.
+ */
+const readShellState = (
+  navigation: ShellScreenProps["navigation"],
+  routeKey: string | undefined
+): ShellState | undefined => {
+  const ownState = navigation?.getState?.();
+  const self = routeKey ? ownState?.routes?.find((r) => r.key === routeKey) : undefined;
+  return self?.state;
+};
+
+const DrawerNavigator: React.FC<ShellScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   // Hysteresis (900 to enter, 860 to leave) so dragging a window edge across the breakpoint does
@@ -1128,29 +1220,47 @@ const DrawerNavigator: React.FC<{ route?: { state?: NestedNavigationState } }> =
   // narrow window (including a resized Mac window) keep the existing mobile shell.
   const showDesktopShell = isWebDesktop || isMacDesktop;
 
-  // Captured on the render that switches from the mobile shell to the desktop shell: route.state
-  // still describes the mobile shell at that point, and that shell is about to be unmounted.
+  // On the render that switches shells, the navigation state still describes the shell being
+  // replaced: translate where the user is into the other shell (shellRoutes.ts) so the new one
+  // reopens it instead of falling back to Home or to a screen cut off from the drawer. Phones
+  // never switch.
   const shownShell = React.useRef<boolean | null>(null);
-  const assessmentToReopen = React.useRef<AssessmentRouteToReopen | null>(null);
+  const restoreState = React.useRef<ShellState | null>(null);
   if (shownShell.current !== showDesktopShell) {
-    assessmentToReopen.current =
-      shownShell.current === false && showDesktopShell
-        ? findAssessmentInDrawer(route?.state)
-        : null;
+    const switching = shownShell.current !== null;
+    const shellState = switching ? readShellState(navigation, route?.key) : undefined;
+    // No state yet means nothing was navigated in this shell (the user is on Home), so there is
+    // nothing to carry over: let the new shell open normally rather than forcing a reset.
+    restoreState.current = shellState
+      ? showDesktopShell
+        ? desktopStateFromMobile(shellState)
+        : mobileStateFromDesktop(shellState)
+      : null;
     shownShell.current = showDesktopShell;
   }
 
   if (showDesktopShell) {
-    return <WebNavigator reopenAssessment={assessmentToReopen.current} />;
+    return <WebNavigator restoreState={restoreState.current} />;
   }
 
+  return <MobileNavigator restoreState={restoreState.current} />;
+};
+
+// Mobile shell (narrow web/Electron windows, phones). On web, cardStyle bounds each card to the
+// window so the screens' own ScrollViews can scroll (see WEB_BOUNDED_CARD_STYLE); undefined on
+// native, so iOS/Android layouts are unchanged. screenOptions is a function only to capture a
+// navigation object for useRestoreAfterShellSwitch; the options themselves are unchanged.
+const MobileNavigator: React.FC<{ restoreState?: ShellState | null }> = ({ restoreState }) => {
+  const navRef = React.useRef<any>(null);
+  useRestoreAfterShellSwitch(navRef, restoreState);
+
   return (
-    // Mobile shell (narrow web/Electron windows, phones). On web, cardStyle bounds each card to the
-    // window so the screens' own ScrollViews can scroll (see WEB_BOUNDED_CARD_STYLE); undefined on
-    // native, so iOS/Android layouts are unchanged.
     <Stack.Navigator
       id={undefined}
-      screenOptions={{ headerShown: false, cardStyle: WEB_BOUNDED_CARD_STYLE }}
+      screenOptions={({ navigation }) => {
+        navRef.current = navigation;
+        return { headerShown: false, cardStyle: WEB_BOUNDED_CARD_STYLE };
+      }}
     >
       <Stack.Screen name="Drawer" component={DrawerScreens} />
       <Stack.Screen name="Profile" component={ProfileScreen} />
@@ -1236,7 +1346,8 @@ const webStyles = StyleSheet.create({
   linkText: { fontSize: 31 / 2, color: "#121826", fontWeight: "500" },
   linkTextActive: { color: "#0E4FAE", fontWeight: "700" },
   caret: { fontSize: 10, color: "#6B7280" },
-  right: { flexDirection: "row", alignItems: "center", gap: 12 },
+  // flexShrink/minWidth: lets the profile label shorten instead of the header overflowing.
+  right: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1, minWidth: 0 },
   logoutPillBtn: {
     borderWidth: 1,
     borderColor: "#F3C4C0",
@@ -1275,7 +1386,44 @@ const webStyles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarText: { color: "white", fontSize: 12, fontWeight: "700" },
-  langText: { color: "#111827", fontSize: 28 / 2, fontWeight: "500" },
+  // The profile button: a pill like its neighbours (avatar + "Profile"), highlighted while the
+  // profile is open. flexShrink/minWidth let the label give way before the header overflows.
+  accountBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 40,
+    paddingStart: 6,
+    paddingEnd: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#DCE8F4",
+    backgroundColor: "#FFFFFF",
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  accountBtnCompact: {
+    // Avatar only: a 40px circle.
+    width: 40,
+    paddingStart: 0,
+    paddingEnd: 0,
+    justifyContent: "center",
+  },
+  accountBtnActive: {
+    borderColor: "#0E4FAE",
+    backgroundColor: "#EAF2FF",
+  },
+  accountText: {
+    flexShrink: 1,
+    color: "#111827",
+    fontSize: 28 / 2,
+    fontWeight: "600",
+  },
+  accountTextActive: {
+    color: "#0E4FAE",
+  },
+  // maxWidth: long endonyms ("Bahasa Indonesia") must not widen the header into horizontal scroll.
+  langText: { color: "#111827", fontSize: 28 / 2, fontWeight: "500", maxWidth: 120 },
   upgradeBtn: {
     flexDirection: "row",
     alignItems: "center",

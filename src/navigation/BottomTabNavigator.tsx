@@ -100,7 +100,8 @@ const BottomTabNavigator: React.FC<{ navigation: any }> = ({ navigation }) => {
         <Tab.Screen
           name="Account"
           component={AccountScreen}
-          options={{ tabBarLabel: isAuthenticated ? "Account" : "Login" }}
+          // "Profile": the same word as the desktop header button and the page heading.
+          options={{ tabBarLabel: isAuthenticated ? t("profile") : t("signIn") }}
         />
       </Tab.Navigator>
       <UpgradeModal

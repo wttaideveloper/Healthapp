@@ -14,9 +14,19 @@ const CheckBox: React.FC<CheckBoxProps> = ({
   value = false,
   setValue,
 }) => {
+  // Without setValue the box only shows a state inside a tappable card (gender, interests): it
+  // must then not be a touch target itself, or a tap landing on it is swallowed and the card's own
+  // press never fires. When it does handle presses, 14px is far too small to hit on a phone, so
+  // hitSlop widens the touch area to ~44px without changing how it looks.
+  const interactive = typeof setValue === "function";
   return (
     <View>
       <TouchableOpacity
+        disabled={!interactive}
+        hitSlop={interactive ? { top: 15, bottom: 15, left: 15, right: 15 } : undefined}
+        accessible={interactive}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: value }}
         style={{
           width: 14,
           height: 14,

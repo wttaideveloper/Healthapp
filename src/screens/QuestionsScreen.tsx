@@ -27,7 +27,15 @@ import { flipIcon, forwardIcon, textAlign } from "../components/utils/rtl";
 import { getQuestionSourceUrl } from "../components/utils/medicalSources";
 import { type ValidationError } from "../components/utils/localizedValidation";
 import { useResponsiveLayout } from "../components/utils/layout";
+import {
+  ASSESSMENT_DRAFT_GROUP,
+  useDiscardDraftWhenRouteRemoved,
+  useRouteDraft,
+} from "../components/utils/screenDraft";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+type SelectedAnswer = { questionId: number; text: string; points: number };
+const NO_ANSWERS: SelectedAnswer[] = [];
 
 type QuestionsProps = DrawerScreenProps<DrawerParamList, "QuestionsScreen">;
 
@@ -161,10 +169,16 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
   }, []);
   const { isWideLayout: isWebDesktop } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
-  const [currentIndex, setCurrentIndex] = React.useState(0);
-  const [selectedAnswers, setSelectedAnswers] = React.useState<
-    { questionId: number; text: string; points: number }[]
-  >([]);
+  // Current question and answers live in this route's draft, not component state, so resizing the
+  // window across the desktop/mobile breakpoint (which remounts the screen) no longer sends the
+  // user back to the first question with every answer cleared. See screenDraft.ts.
+  const [currentIndex, setCurrentIndex] = useRouteDraft(route.key, "currentIndex", 0);
+  const [selectedAnswers, setSelectedAnswers] = useRouteDraft<SelectedAnswer[]>(
+    route.key,
+    "selectedAnswers",
+    NO_ANSWERS
+  );
+  useDiscardDraftWhenRouteRemoved(navigation, route.key, ASSESSMENT_DRAFT_GROUP);
   const [questionError, setQuestionError] = React.useState<ValidationError | null>(null);
 
   // Citation backing the medical guidance behind the current question.
@@ -317,50 +331,14 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
     }
   };
 
-  React.useEffect(() => {
-    const backAction = () => {
-      if (currentIndex === 0) {
-        navigation.navigate("healthAgeTest", {
-          resumeFromQuestions: true,
-          resumeStep: 8,
-          prefill: {
-            name: route.params?.name,
-            age: route.params?.age,
-            gender: route.params?.gender,
-            selectedHeightUnit: route.params?.selectedHeightUnit,
-            selectedWeightUnit: route.params?.selectedWeightUnit,
-            selectedGlucoseUnit: route.params?.selectedGlucoseUnit,
-            fasting: route.params?.fasting,
-            heightValue: route.params?.heightValue,
-            weightValue: route.params?.weightValue,
-            bloodPressureSys: route.params?.bloodPressureSys,
-            bloodPressureDia: route.params?.bloodPressureDia,
-            bloodGlucose_mg: route.params?.bloodGlucose_mg,
-            bloodGlucose_mmol: route.params?.bloodGlucose_mmol,
-            blood_glucose_mmol_points: route.params?.blood_glucose_mmol_points,
-          },
-        });
-      } else {
-        setCurrentIndex((prev) => Math.max(prev - 1, 0));
-      }
-      return true; // Prevent default back action
-    };
-
-    const backHandler = BackHandler.addEventListener(
-      "hardwareBackPress",
-      backAction
-    );
-
-    return () => backHandler.remove();
-  }, [currentIndex, navigation, route.params]);
-
-  const handleBack = () => {
-    if (questionError) {
-      setQuestionError(null);
-    }
-    if (currentIndex == 0) {
-      // Return to the previous assessment form flow without losing inputs.
-      navigation.navigate("healthAgeTest", {
+  // Back from the first question: return to the assessment form (its last step), restoring what
+  // was entered there. pop: go back to the form this flow came from; a plain navigate pushed a new
+  // form on a stack (desktop shell), so going back and forth piled up copies in the history. The
+  // mobile drawer ignores pop and reuses its one form route.
+  const returnToForm = React.useCallback(() => {
+    navigation.navigate(
+      "healthAgeTest",
+      {
         resumeFromQuestions: true,
         resumeStep: 8,
         prefill: {
@@ -379,7 +357,36 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
           bloodGlucose_mmol: route.params?.bloodGlucose_mmol,
           blood_glucose_mmol_points: route.params?.blood_glucose_mmol_points,
         },
-      });
+      },
+      { pop: true }
+    );
+  }, [navigation, route.params]);
+
+  React.useEffect(() => {
+    const backAction = () => {
+      if (currentIndex === 0) {
+        returnToForm();
+      } else {
+        setCurrentIndex((prev) => Math.max(prev - 1, 0));
+      }
+      return true; // Prevent default back action
+    };
+
+    const backHandler = BackHandler.addEventListener(
+      "hardwareBackPress",
+      backAction
+    );
+
+    return () => backHandler.remove();
+  }, [currentIndex, returnToForm, setCurrentIndex]);
+
+  const handleBack = () => {
+    if (questionError) {
+      setQuestionError(null);
+    }
+    if (currentIndex == 0) {
+      // Return to the previous assessment form flow without losing inputs.
+      returnToForm();
     } else {
       setCurrentIndex(currentIndex - 1);
     }
@@ -596,15 +603,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 4,
+    // minHeight, not height: the label must not be clipped at large accessibility text sizes,
+    // and 44 is the minimum comfortable touch target.
     minWidth: 112,
-    height: 40,
+    minHeight: 44,
     borderWidth: 1,
     borderColor: "#0C9FD5",
     borderRadius: 999,
     paddingHorizontal: 16,
   },
   webNavBtn: {
-    height: 40,
+    minHeight: 40, // desktop (mouse); still grows with large text
   },
   navText: {
     fontWeight: "500",

@@ -47,6 +47,7 @@ import UpgradeModal from "../components/upgradeModal";
 import { verifySubscriptionStatus } from "../components/utils/purchase";
 import { forwardIcon } from "../components/utils/rtl";
 import { notify } from "../components/utils/notify";
+import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
 import { EmptyGroupExportError } from "../components/utils/csvGenerator";
 import { isReportStorageError } from "../components/utils/historyStorage";
 import {
@@ -67,28 +68,35 @@ import { useReportSync } from "../context/reportSyncContext";
 
 // type HistoryScreenProps = {navigation: DrawerScreenProps<DrawerParamList, "HistoryScreen">}
 type NavigationProps = StackNavigationProp<StackParamList, "HistoryScreen">;
+// Shared empty selection (never mutated: selections are always replaced).
+const NO_IDS: string[] = [];
 
 const HistoryScreen: React.FC<NavigationProps> = () => {
   const navigation = useNavigation<NavigationProps>();
   const route = useRoute();
   const { height: windowHeight } = useWindowDimensions();
+  // What the user typed, chose or selected here lives in this route's draft, not component state,
+  // so resizing the window across the desktop/mobile breakpoint (which remounts the screen) keeps
+  // the search, filters, selections and an open group dialog with its typed name. See screenDraft.ts.
+  const draftKey = route.key;
+  useDiscardDraftWhenRouteRemoved(navigation, draftKey);
   const [isModalVisible, setModalVisible] = React.useState(false);
   const [isUpgradeModalVisible, setIsUpgradeModalVisible] =
     React.useState(false);
-  const [isGroupModalVisible, setIsGroupModalVisible] = React.useState(false);
-  const [isNewGroupPressed, setIsNewGroupPressed] = React.useState(false);
-  const [newGroupName, setNewGroupName] = React.useState("");
-  const [searchGroupName, setSearchGroupName] = React.useState("");
+  const [isGroupModalVisible, setIsGroupModalVisible] = useRouteDraft(draftKey, "isGroupModalVisible", false);
+  const [isNewGroupPressed, setIsNewGroupPressed] = useRouteDraft(draftKey, "isNewGroupPressed", false);
+  const [newGroupName, setNewGroupName] = useRouteDraft(draftKey, "newGroupName", "");
+  const [searchGroupName, setSearchGroupName] = useRouteDraft(draftKey, "searchGroupName", "");
   const [isExistingGroupPressed, setIsExistingGroupPressed] =
-    React.useState(false);
+    useRouteDraft(draftKey, "isExistingGroupPressed", false);
 
   // const [arrayDummy, setArrayDummy] = React.useState(dummyArray);
   const [isDeleted, setIsDeleted] = React.useState(false);
-  const [filterModalVisible, setFilterModalVisible] = React.useState(false);
-  const [filterName, setFilterName] = React.useState("");
-  const [filterGender, setFilterGender] = React.useState("");
-  const [fromDate, setFromDate] = React.useState<Date | null>(null);
-  const [toDate, setToDate] = React.useState<Date | null>(null);
+  const [filterModalVisible, setFilterModalVisible] = useRouteDraft(draftKey, "filterModalVisible", false);
+  const [filterName, setFilterName] = useRouteDraft(draftKey, "filterName", "");
+  const [filterGender, setFilterGender] = useRouteDraft(draftKey, "filterGender", "");
+  const [fromDate, setFromDate] = useRouteDraft<Date | null>(draftKey, "fromDate", null);
+  const [toDate, setToDate] = useRouteDraft<Date | null>(draftKey, "toDate", null);
   const [reportsLength, setReportsLength] = React.useState<number>(0);
   // "loading" until the first read finishes, so an empty list is never shown while storage is
   // still being read; "error" when a read failed (which is not the same as "no reports").
@@ -228,12 +236,12 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       GetAllGroupsAvailable();
     }
   };
-  const [searchText, setSearchText] = React.useState("");
-  const [tab, setTab] = React.useState("List");
-  const [isSelectAll, setIsSelectAll] = React.useState(false);
-  const [isSelectAllGroup, setIsSelectAllGroup] = React.useState(false);
+  const [searchText, setSearchText] = useRouteDraft(draftKey, "searchText", "");
+  const [tab, setTab] = useRouteDraft(draftKey, "tab", "List");
+  const [isSelectAll, setIsSelectAll] = useRouteDraft(draftKey, "isSelectAll", false);
+  const [isSelectAllGroup, setIsSelectAllGroup] = useRouteDraft(draftKey, "isSelectAllGroup", false);
   const [selectedGroupIdsToDelete, setSelectedGroupIdsToDelete] =
-    React.useState([]);
+    useRouteDraft<string[]>(draftKey, "selectedGroupIdsToDelete", NO_IDS);
   const [groupsArray, setGroupsArray] = React.useState([]);
   // Why the groups could not be loaded (null = they loaded). An empty list and a failed read are
   // different things: a failure is shown as an error with a retry, never as "no groups".
@@ -249,11 +257,13 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
 
   const [reports, setReports] = React.useState<HealthReport[]>([]);
 
-  const [selectedReportIds, setSelectedReportIds] = React.useState<string[]>(
-    []
+  const [selectedReportIds, setSelectedReportIds] = useRouteDraft<string[]>(
+    draftKey,
+    "selectedReportIds",
+    NO_IDS
   );
   const [selectedGroupIdsToAddReport, setSelectedGroupIdsToAddReport] =
-    React.useState("");
+    useRouteDraft(draftKey, "selectedGroupIdsToAddReport", "");
       // F7: Removed log of selectedReportIds (not health data, but unnecessary debug output in production)
 
   const handleCheckboxToggle = (reportId: string) => {
@@ -276,10 +286,18 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   const [hasMoreData, setHasMoreData] = React.useState(true);
   const limit = 10;
 
+  // Returning to History (or changing the tab or a filter) starts with nothing selected. The first
+  // focus after mounting keeps what is selected: a newly opened History has no selection anyway,
+  // and a remount caused by resizing the window must keep the selection the user made.
+  const firstFocusAfterMountRef = React.useRef(true);
   useFocusEffect(
     useCallback(() => {
       fetchReports(true);
-      setSelectedReportIds([]);
+      if (firstFocusAfterMountRef.current) {
+        firstFocusAfterMountRef.current = false;
+      } else {
+        setSelectedReportIds([]);
+      }
     }, [route, tab, filterName, filterGender, fromDate, toDate])
   );
 
@@ -320,10 +338,29 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   const isSelectedGroupToAddAReport = (groupId: string) =>
     selectedGroupIdsToAddReport.includes(groupId);
 
-  const createAndAddToGroup = async () => {
+  // One group action at a time: the buttons stay enabled while the storage call runs, so a
+  // double click on Create used to create the same group twice (and Save added twice).
+  const groupActionLockRef = React.useRef(false);
+  const runGroupAction = async (action: () => Promise<void>) => {
+    if (groupActionLockRef.current) return;
+    groupActionLockRef.current = true;
+    try {
+      await action();
+    } finally {
+      groupActionLockRef.current = false;
+    }
+  };
+
+  const createAndAddToGroup = () => {
     if (newGroupName.trim() === "") {
+      // Was a silent no-op: say what is missing.
+      notify(t("validation.title"), t("validation.fieldRequired", { field: t("Hs_GroupName") }));
       return;
     }
+    return runGroupAction(createAndAddToGroupNow);
+  };
+
+  const createAndAddToGroupNow = async () => {
     try {
       const groupId = await createGroup(newGroupName, "Description");
       if (selectedReportIds.length > 0) {
@@ -351,14 +388,8 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     setIsSelectAll(false);
     setSelectedReportIds([]);
     setSelectedGroupIdsToDelete([]);
-    Alert.alert(t("groupCreatedSuccessfully"), "", [
-      {
-        text: t("Fs_Close"),
-        onPress: () => null,
-        style: "cancel",
-      },
-    ]);
-    // alert("Added to group successfully !");
+    // notify, not Alert.alert: the latter shows nothing on web/Electron, so the success was silent.
+    notify(t("groupCreatedSuccessfully"));
   };
 
   const GetAllGroupsAvailable = async () => {
@@ -469,8 +500,8 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
   //     for the confirmation itself, in a native dialog. Nothing is merged in automatically.
   const [offers, setOffers] = React.useState<HistoryOffer[]>([]);
   const [protection, setProtection] = React.useState<HistoryProtectionStatus | null>(null);
-  const [dismissedOffers, setDismissedOffers] = React.useState<string[]>([]);
-  const [dismissedNotices, setDismissedNotices] = React.useState<string[]>([]);
+  const [dismissedOffers, setDismissedOffers] = useRouteDraft<string[]>(draftKey, "dismissedOffers", NO_IDS);
+  const [dismissedNotices, setDismissedNotices] = useRouteDraft<string[]>(draftKey, "dismissedNotices", NO_IDS);
   const [offerBusy, setOfferBusy] = React.useState(false);
   const [recheckBusy, setRecheckBusy] = React.useState(false);
   const offerKey = (offer: HistoryOffer) => `recovered:${offer.sourceId}`;
@@ -1599,6 +1630,8 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       <Modal
         isVisible={isModalVisible}
         onBackdropPress={toggleModal}
+        // Android Back and web Escape close the sheet; react-native-modal ignores both without this.
+        onBackButtonPress={toggleModal}
         onSwipeComplete={toggleModal}
         swipeDirection="down"
         style={styles.modal}
@@ -1674,6 +1707,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
       <Modal
         isVisible={isGroupModalVisible}
         onBackdropPress={toggleGroupModal}
+        onBackButtonPress={toggleGroupModal}
         onSwipeComplete={toggleGroupModal}
         swipeDirection="down"
         style={styles.modal}
@@ -1719,7 +1753,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
             <>
               <CustomInput
                 title="Hs_GroupName"
-                placeHolder="Enter group name"
+                placeHolder={t("Hs_EnterGroupName")}
                 value={newGroupName}
                 onChangeText={(val) => setNewGroupName(val)}
               ></CustomInput>
@@ -1906,7 +1940,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                 <Button
                   title="Hs_save"
                   style={{ padding: 10 }}
-                  onPress={async () => {
+                  onPress={() => runGroupAction(async () => {
                     if (!selectedGroupIdsToAddReport) return;
                     try {
                       // Only this account's own reports, into this account's own group.
@@ -1928,20 +1962,14 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                       GetAllGroupsAvailable();
                       return;
                     }
-                    Alert.alert(t("addedToGroup"), "", [
-                      {
-                        text: t("Fs_Close"),
-                        onPress: () => null,
-                        style: "cancel",
-                      },
-                    ]);
-                    // alert("Added to the group");
+                    // notify, not Alert.alert: the latter shows nothing on web/Electron.
+                    notify(t("addedToGroup"));
                     GetAllGroupsAvailable();
                     setSelectedReportIds([]);
                     setIsGroupModalVisible(false);
                     setNewGroupName("");
                     setIsExistingGroupPressed(false);
-                  }}
+                  })}
                 ></Button>
               </View>
             </>

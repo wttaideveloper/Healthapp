@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, screen, session, shell } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -344,11 +344,16 @@ async function openMainWindow() {
     hardenSession(session.fromPartition(TEMPORARY_PARTITION));
   }
 
+  // Fit the window to the screen's usable area. A fixed 800px height / 700px minimum is taller than
+  // the work area on common setups (a 1080p laptop at 150% scaling has ~670px above the taskbar),
+  // so the bottom of the window - including the assessment's Back/Next row - sat under the taskbar
+  // and could not be reached, even when maximized. 700 is still the minimum wherever it fits.
+  const { workAreaSize } = screen.getPrimaryDisplay();
   const mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 390,
-    minHeight: 700,
+    width: Math.min(1200, workAreaSize.width),
+    height: Math.min(800, workAreaSize.height),
+    minWidth: Math.min(390, workAreaSize.width),
+    minHeight: Math.min(700, workAreaSize.height),
     backgroundColor: "#ffffff",
     title: temporary ? "Health Age (temporary session - nothing is saved)" : "Health Age",
     icon: path.join(__dirname, "..", "assets", "healthAge_Icon.png"),

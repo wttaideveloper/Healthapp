@@ -28,6 +28,9 @@ type ChangeLanguageProps = {
 const languages = SELECTABLE_LANGUAGES;
 
 const ChangeLanguage: React.FC<ChangeLanguageProps> = ({ navigation }) => {
+  // Back to the app shell this screen was opened over. pop: a plain navigate pushed a second
+  // copy of the whole app (React Navigation 7 navigate pushes), so every screen ran twice.
+  const returnToApp = () => navigation.navigate("InitialScreen", undefined, { pop: true });
   const { t } = useTranslation();
   const [language, setLanguage] = React.useState(i18n.language);
   const { width, isWideLayout: isWebDesktop } = useResponsiveLayout();
@@ -87,7 +90,7 @@ const ChangeLanguage: React.FC<ChangeLanguageProps> = ({ navigation }) => {
 
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => navigation.navigate("InitialScreen")}
+            onPress={returnToApp}
             style={styles.webNextButtonTouch}
           >
             <LinearGradient
@@ -220,7 +223,7 @@ const ChangeLanguage: React.FC<ChangeLanguageProps> = ({ navigation }) => {
           marginTop: 40,
         }}
         title="Hs_Change"
-        onPress={() => navigation.navigate("InitialScreen")}
+        onPress={returnToApp}
       ></Button>
     </ScrollView>
   );

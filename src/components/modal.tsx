@@ -23,7 +23,8 @@ export const DeleteMessageModal: React.FC<DeleteMessageModalProps> = ({
   children,
 }) => {
   return (
-    <Modal transparent visible={visible} animationType="slide">
+    // onRequestClose: Android Back (and web Escape) dismiss it like a tap does.
+    <Modal transparent visible={visible} animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContainer}>

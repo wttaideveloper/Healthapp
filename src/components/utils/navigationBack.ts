@@ -40,7 +40,7 @@ export function goBackOrFallback(navigation: NavigationLike, fallback?: BackFall
  * GroupDetailsScreen, PrintScreen and ReportScreen (both have a Close control that
  * now returns to the previous screen), and the checkout result pages (they have a Continue action).
  */
-export const WEB_SHELL_BACK_ROUTES: readonly string[] = ["Purchase", "AboutAppScreen", "ReportSettings", "FilterScreen"];
+export const WEB_SHELL_BACK_ROUTES: readonly string[] = ["Purchase", "AboutAppScreen", "ReportSettings", "FilterScreen", "Account"];
 
 export const shouldShowShellBack = (routeName: string | undefined | null): boolean =>
   Boolean(routeName) && WEB_SHELL_BACK_ROUTES.includes(routeName as string);

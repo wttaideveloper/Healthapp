@@ -7,6 +7,7 @@ import Font from "../components/CustomisedFont";
 import { CORE_MEDICAL_SOURCES, getLocalizedSource } from "../components/utils/medicalSources";
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
 import AppUpdateSection from "../components/AppUpdateSection";
+import { notify } from "../components/utils/notify";
 
 type AboutAppScreenProps = {
   navigation: StackNavigationProp<RootStackParamList>;
@@ -18,7 +19,7 @@ const AboutAppScreen: React.FC<AboutAppScreenProps> = ({ navigation }) => {
     try {
       await Linking.openURL(url);
     } catch {
-      Alert.alert(t("errorTitle"), t("unableToOpenSourceLink"));
+      notify(t("errorTitle"), t("unableToOpenSourceLink"));
     }
   };
 

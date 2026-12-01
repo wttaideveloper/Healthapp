@@ -28,6 +28,7 @@ import FilterModal from "../components/filterModal";
 import { HealthReport } from "../components/utils/types";
 import CheckBox from "../components/checkbox";
 import { useTranslation } from "react-i18next";
+import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
 import { flipIcon, forwardIcon } from "../components/utils/rtl";
 import { isReportStorageError } from "../components/utils/historyStorage";
 import { notify } from "../components/utils/notify";
@@ -105,6 +106,8 @@ type NavigationProps = StackNavigationProp<
   StackParamList,
   "GroupDetailsScreen"
 >;
+// Shared empty selection (never mutated: selections are always replaced).
+const NO_IDS: string[] = [];
 
 const GroupDetailsScreen: React.FC<NavigationProps> = () => {
   const { t } = useTranslation();
@@ -126,10 +129,13 @@ const GroupDetailsScreen: React.FC<NavigationProps> = () => {
   // Bumped on every new read and on every account change; a read only applies its result if it is
   // still the latest, so a slow read for another account or an older filter cannot repaint.
   const readGenerationRef = React.useRef(0);
-  const [filterName, setFilterName] = React.useState("");
-  const [filterGender, setFilterGender] = React.useState("");
-  const [fromDate, setFromDate] = React.useState<Date | null>(null);
-  const [toDate, setToDate] = React.useState<Date | null>(null);
+  // Search, filters and selection live in this route's draft, not component state, so resizing
+  // the window across the desktop/mobile breakpoint (which remounts the screen) keeps them.
+  const draftKey = route.key;
+  const [filterName, setFilterName] = useRouteDraft(draftKey, "filterName", "");
+  const [filterGender, setFilterGender] = useRouteDraft(draftKey, "filterGender", "");
+  const [fromDate, setFromDate] = useRouteDraft<Date | null>(draftKey, "fromDate", null);
+  const [toDate, setToDate] = useRouteDraft<Date | null>(draftKey, "toDate", null);
 
   console.log(filterName, filterGender, fromDate, toDate, "FILTERs");
 const [isModalVisible, setModalVisible] = React.useState(false);
@@ -195,22 +201,32 @@ const [isModalVisible, setModalVisible] = React.useState(false);
       getReportsOfAGroup();
     }, [groupId, filterName, filterGender, fromDate, toDate])
   );
+  // Returning to the group starts with "select all" off; the first focus after mounting keeps it,
+  // so a remount caused by resizing the window does not undo the user's selection.
+  const firstFocusAfterMountRef = React.useRef(true);
   useFocusEffect(
     useCallback(() => {
+      if (firstFocusAfterMountRef.current) {
+        firstFocusAfterMountRef.current = false;
+        return;
+      }
       setIsSelectAll(false);
     }, [])
   );
 
   const navigation = useNavigation<NavigationProps>();
+  useDiscardDraftWhenRouteRemoved(navigation, draftKey);
     // const [reports, setReports] = React.useState<HealthReport[]>([]);
-  const [searchText, setSearchText] = React.useState("");
-  const [isSelectAll, setIsSelectAll] = React.useState(false);
-    const [selectedReportIds, setSelectedReportIds] = React.useState<string[]>(
-      []
+  const [searchText, setSearchText] = useRouteDraft(draftKey, "searchText", "");
+  const [isSelectAll, setIsSelectAll] = useRouteDraft(draftKey, "isSelectAll", false);
+    const [selectedReportIds, setSelectedReportIds] = useRouteDraft<string[]>(
+      draftKey,
+      "selectedReportIds",
+      NO_IDS
     );
       const [selectedReportId, setSelectedReportId] = React.useState("");
-  const [filterModalVisible, setFilterModalVisible] = React.useState(false);
-  const [isDeletePressed, setIsDeletePressed] = React.useState(false);
+  const [filterModalVisible, setFilterModalVisible] = useRouteDraft(draftKey, "filterModalVisible", false);
+  const [isDeletePressed, setIsDeletePressed] = useRouteDraft(draftKey, "isDeletePressed", false);
     const handleSelectAllToggle = (reports: { id: string }[]) => {
     setSelectedReportIds(reports.map((report) => report.id));
   };
@@ -679,6 +695,8 @@ const [isModalVisible, setModalVisible] = React.useState(false);
 <Modal
         isVisible={isModalVisible}
         onBackdropPress={toggleModal}
+        // Android Back and web Escape close the sheet; react-native-modal ignores both without this.
+        onBackButtonPress={toggleModal}
         onSwipeComplete={toggleModal}
         swipeDirection="down"
         style={styles.modal}

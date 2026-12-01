@@ -129,6 +129,11 @@ const SignInScreen: React.FC<SignInScreenProps> = ({ navigation }) => {
             if (submitError) setSubmitError(null);
           }}
           secureTextEntry={!showPassword}
+          // Enter on desktop / Go on a phone keyboard submits, like the button below.
+          returnKeyType="go"
+          onSubmitEditing={() => {
+            if (!isLoading) void onSignIn();
+          }}
           placeholder={t("yourPassword")}
           placeholderTextColor="#8b909b"
         />

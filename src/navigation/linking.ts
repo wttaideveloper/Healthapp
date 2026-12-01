@@ -149,6 +149,8 @@ export const buildLinkingConfig = (
           GroupDetailsScreen: "GroupDetailsScreen",
           PrintScreen: "PrintScreen",
           FilterScreen: "FilterScreen",
+          // Desktop-shell account screen (mobile: the Account tab, "Main/account" above).
+          Account: "account",
           success: "success",
           cancel: "cancel",
         },

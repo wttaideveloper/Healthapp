@@ -34,13 +34,27 @@ import CheckBox from "../components/checkbox";
 import CustomInput from "../components/CustomInput";
 import { addReport } from "../components/utils/reportService";
 import { getCurrentOwnerId, isReportStorageError } from "../components/utils/historyStorage";
-import { notify } from "../components/utils/notify";
+import { confirmDialog, notify } from "../components/utils/notify";
 import { useTranslation } from "react-i18next";
 import { useSubscription } from "../context/subScriptionContext";
 import { isValidName } from "../components/utils/validation";
 import { useAuth } from "../context/authContext";
 import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/rtl";
 import { useResponsiveLayout } from "../components/utils/layout";
+import {
+  ASSESSMENT_DRAFT_GROUP,
+  useDiscardDraftWhenRouteRemoved,
+  useRouteDraft,
+} from "../components/utils/screenDraft";
+
+type SelectedInterest = { Id: number; interestTopic: string };
+const NO_INTERESTS: SelectedInterest[] = [];
+const createEmptyContactValues = () => ({
+  Name: "",
+  Phone: "",
+  Zip: "",
+  Address: "",
+});
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type ValidationError } from "../components/utils/localizedValidation";
 import {
@@ -126,12 +140,18 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   );
   const { isSubscribed } = useSubscription();
   const { user } = useAuth();
-  const [otherText, setOtherText] = React.useState("");
+  // Step, chosen interests and entered details live in this route's draft, not component state,
+  // so resizing the window across the desktop/mobile breakpoint (which remounts the screen) no
+  // longer clears them. See screenDraft.ts.
+  const [otherText, setOtherText] = useRouteDraft(route.key, "otherText", "");
   const [interestError, setInterestError] = React.useState<ValidationError | null>(null);
 
-  const [interestList, setInterestList] = React.useState<
-    { Id: number; interestTopic: string }[]
-  >([]); // Store selected interest IDs
+  const [interestList, setInterestList] = useRouteDraft<SelectedInterest[]>(
+    route.key,
+    "interestList",
+    NO_INTERESTS
+  ); // Store selected interest IDs
+  useDiscardDraftWhenRouteRemoved(navigation, route.key, ASSESSMENT_DRAFT_GROUP);
 
   const toggleInterest = (id: number, interestTopic: string) => {
     setInterestError(null);
@@ -144,13 +164,8 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   };
 
   const [questionsText, setQuestionsText] = React.useState("");
-  const [step, setStep] = React.useState(1);
-  const [value, setValue] = React.useState({
-    Name: "",
-    Phone: "",
-    Zip: "",
-    Address: "",
-  });
+  const [step, setStep] = useRouteDraft(route.key, "step", 1);
+  const [value, setValue] = useRouteDraft(route.key, "value", createEmptyContactValues);
   const [formError, setFormError] = React.useState<ValidationError | null>(null);
 
   React.useEffect(() => {
@@ -265,22 +280,22 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
 
   const calculateAndSave = async () => {
     const limitStatus = await getDailyLimitStatus(Boolean(isSubscribed));
+    // notify/confirmDialog instead of Alert.alert: on web/Electron Alert.alert shows nothing, so
+    // "Calculate" silently did nothing for a free user at the daily limit.
     if (!limitStatus.allowed && limitStatus.countUnavailable) {
-      Alert.alert(t("Error"), t("dailyLimitCheckFailed"));
+      notify(t("Error"), t("dailyLimitCheckFailed"));
       return;
     }
     if (!limitStatus.allowed) {
-      Alert.alert(
-        `${t("dailyLimit")} : ${limitStatus.used}/${FREE_DAILY_TASK_LIMIT}`,
-        t("JoinPro"),
-        [
-          { text: t("Hs_Cancel"), style: "cancel" },
-          {
-            text: t("purchase"),
-            onPress: () => navigation.navigate("Purchase"),
-          },
-        ]
-      );
+      const goToPurchase = await confirmDialog({
+        title: `${t("dailyLimit")} : ${limitStatus.used}/${FREE_DAILY_TASK_LIMIT}`,
+        message: t("JoinPro"),
+        confirmText: t("purchase"),
+        cancelText: t("Hs_Cancel"),
+      });
+      if (goToPurchase) {
+        navigation.navigate("Purchase");
+      }
       return;
     }
 
@@ -393,8 +408,11 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
           selectedHeightUnit: route?.params?.reportData?.selectedHeightUnit,
           heightValue: route?.params?.reportData?.heightValue,
           weightValue: route?.params?.reportData?.weightValue,
-        } as any);
-      }, [navigation, route?.params?.reportData, step]);
+          // pop: return to the questions screen this flow came from. A plain navigate pushes a
+          // NEW questions screen on a stack (desktop shell), which restarted at question 1 with
+          // every answer gone. The mobile drawer ignores pop and reuses its one questions route.
+        } as any, { pop: true });
+      }, [navigation, route?.params?.reportData, step, setStep]);
     
       React.useEffect(() => {
         const backAction = () => {
@@ -533,7 +551,7 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
       ) : null}
       {step == 1 && interestList.some((item) => item.Id === 12) && (
         <CustomInput
-          placeHolder="Other"
+          placeHolder={t("Is_Other")}
           style={{ marginBottom: 10 }}
           value={otherText}
           onChangeText={(val) => setOtherText(val)}
@@ -612,8 +630,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 4,
+    // minHeight, not height: the label must not be clipped at large accessibility text sizes,
+    // and 44 is the minimum comfortable touch target.
     minWidth: 112,
-    height: 40,
+    minHeight: 44,
     borderWidth: 1,
     borderColor: "#0C9FD5",
     borderRadius: 999,

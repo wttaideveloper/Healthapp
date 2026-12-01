@@ -36,7 +36,7 @@ const CheckoutResultScreen: React.FC<Props> = ({ navigation, route }) => {
       }
     }
 
-    navigation.navigate("Main");
+    navigation.navigate("Main", undefined, { pop: true });
   };
 
   const handleRefresh = async () => {
@@ -93,7 +93,7 @@ const CheckoutResultScreen: React.FC<Props> = ({ navigation, route }) => {
                 <Text style={styles.webSecondaryText}>{t("refreshAccess")}</Text>
               </TouchableOpacity>
             ) : (
-              <TouchableOpacity style={styles.webSecondaryBtn} onPress={() => navigation.navigate("Purchase")}>
+              <TouchableOpacity style={styles.webSecondaryBtn} onPress={() => navigation.navigate("Purchase", undefined, { pop: true })}>
                 <Text style={styles.webSecondaryText}>{t("tryAgain")}</Text>
               </TouchableOpacity>
             )}
@@ -116,11 +116,11 @@ const CheckoutResultScreen: React.FC<Props> = ({ navigation, route }) => {
             : "No charge was made. You can continue using the app or try checkout again."}
         </Text>
         <View style={styles.actions}>
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => navigation.navigate("Main")}>
+          <TouchableOpacity style={styles.primaryBtn} onPress={() => navigation.navigate("Main", undefined, { pop: true })}>
             <Text style={styles.primaryText}>{t("goToHome")}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate("Purchase")}>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate("Purchase", undefined, { pop: true })}>
             <Text style={styles.secondaryText}>{success ? "Open Purchase" : "Try Again"}</Text>
           </TouchableOpacity>
         </View>

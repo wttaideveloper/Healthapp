@@ -1,8 +1,7 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,10 +9,12 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
 import * as ImagePicker from "expo-image-picker";
 import { getSettings, saveSettings } from "../components/utils/reportService";
 import { useTranslation } from "react-i18next";
+import { notify } from "../components/utils/notify";
+import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
 
 type SettingsShape = {
   image?: string | null;
@@ -38,26 +39,60 @@ const toPersistentLogoUri = async (uri: string): Promise<string> => {
 
 const ReportSettingsWeb: React.FC = () => {
   const { t } = useTranslation();
-  const [logoUri, setLogoUri] = useState<string | null>(null);
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [address, setAddress] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  const navigation = useNavigation();
+  const route = useRoute();
+  // The edited values live in this route's draft, not component state, and `dirty` marks unsaved
+  // edits. Saved settings used to be reloaded on every focus, which threw away unsaved edits each
+  // time the user came back to this screen, and on every remount caused by resizing the window
+  // across the desktop/mobile breakpoint. See screenDraft.ts.
+  const draftKey = route.key;
+  useDiscardDraftWhenRouteRemoved(navigation, draftKey);
+  const [logoUri, setLogoUriDraft] = useRouteDraft<string | null>(draftKey, "logoUri", null);
+  const [phoneNumber, setPhoneNumberDraft] = useRouteDraft(draftKey, "phoneNumber", "");
+  const [address, setAddressDraft] = useRouteDraft(draftKey, "address", "");
+  const [dirty, setDirty] = useRouteDraft(draftKey, "dirty", false);
+  const [isLoading, setIsLoading] = useState(!dirty);
   const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  // User edits mark the form as having unsaved changes; loading saved settings does not.
+  const setLogoUri = (value: string | null) => {
+    setLogoUriDraft(value);
+    setDirty(true);
+  };
+  const setPhoneNumber = (value: string) => {
+    setPhoneNumberDraft(value);
+    setDirty(true);
+  };
+  const setAddress = (value: string) => {
+    setAddressDraft(value);
+    setDirty(true);
+  };
 
   const loadSettings = useCallback(async () => {
     try {
       setIsLoading(true);
       const data = (await getSettings()) as SettingsShape | null;
-      setLogoUri(data?.image ?? null);
-      setPhoneNumber(data?.phoneNumber ?? "");
-      setAddress(data?.address ?? "");
+      setLogoUriDraft(data?.image ?? null);
+      setPhoneNumberDraft(data?.phoneNumber ?? "");
+      setAddressDraft(data?.address ?? "");
+    } catch (error) {
+      console.warn("Could not load report settings:", error);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [setLogoUriDraft, setPhoneNumberDraft, setAddressDraft]);
 
+  // Read through a ref so typing (or saving) does not re-run the focus effect and reload.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
   useFocusEffect(
     useCallback(() => {
+      // Unsaved edits win over what is stored: reload only when there are none.
+      if (dirtyRef.current) {
+        setIsLoading(false);
+        return;
+      }
       loadSettings();
     }, [loadSettings])
   );
@@ -78,13 +113,20 @@ const ReportSettingsWeb: React.FC = () => {
   };
 
   const onSave = async () => {
+    // The ref blocks a second click before `isSaving` has re-rendered the button as disabled.
+    if (savingRef.current) return;
+    savingRef.current = true;
     try {
       setIsSaving(true);
       await saveSettings(logoUri, phoneNumber.trim(), address.trim());
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.alert("Report settings saved.");
-      }
+      setDirty(false);
+      notify(t("reportSettingsSaved"));
+    } catch (error) {
+      // Was unhandled: a failed save looked exactly like a successful one.
+      console.error("Could not save report settings:", error);
+      notify(t("errorTitle"), t("reportSettingsSaveFailed"));
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -154,7 +196,7 @@ const ReportSettingsWeb: React.FC = () => {
         </View>
 
         <TouchableOpacity onPress={onSave} disabled={isSaving} style={styles.primaryButton}>
-          <Text style={styles.primaryButtonText}>{isSaving ? "Saving..." : "Save settings"}</Text>
+          <Text style={styles.primaryButtonText}>{isSaving ? t("saving") : t("Hs_save")}</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>

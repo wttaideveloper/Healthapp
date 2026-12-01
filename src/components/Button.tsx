@@ -81,7 +81,9 @@ const Button: React.FC<ButtonProps> = ({
     );
   }
   else if (type=="remove"){
-    <TouchableOpacity 
+    // This branch built its button without returning it, so type="remove" rendered nothing.
+    return (
+    <TouchableOpacity
     onPress={onPress} 
     disabled={disabled}
     activeOpacity={0.7}
@@ -116,6 +118,7 @@ const Button: React.FC<ButtonProps> = ({
       </Text>
     </LinearGradient>
   </TouchableOpacity>
+    );
   }
     else if (type=="intro"){
     return (

@@ -1,34 +1,40 @@
 import React from "react";
 import {
-  Alert,
   Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { useNavigation } from "@react-navigation/native";
-import {
-  ChevronRight,
-  Crown,
-  LogOut,
-  RefreshCw,
-  Settings,
-  Shield,
-  User,
-  Users,
-} from "lucide-react-native";
+import { Crown, LogOut, RefreshCw, User, Users } from "lucide-react-native";
 
 import { useAuth } from "../context/authContext";
 import { useSubscription } from "../context/subScriptionContext";
 import { useTranslation } from "react-i18next";
+import { notify } from "../components/utils/notify";
+
+/**
+ * The account ("profile") screen. Mobile: the Account bottom tab. Desktop (Windows/macOS/wide web):
+ * the "Account" screen opened from the avatar in the top navbar (DrawerNavigator.tsx).
+ *
+ * Everything shown comes from the existing auth and subscription contexts - the same source of
+ * truth as the rest of the app. There is no profile editing here: the backend has no endpoint to
+ * update a profile or to change a password while signed in (only sign-up, sign-in, /auth/me and
+ * the signed-out password reset), so nothing on this screen writes account data.
+ */
+
+/** From this width the content uses two columns (identity left, membership right). */
+const TWO_COLUMN_MIN_WIDTH = 900;
 
 const AccountScreen: React.FC = () => {
   const { t } = useTranslation();
   const navigation = useNavigation<any>();
+  const { width } = useWindowDimensions();
+  const twoColumns = width >= TWO_COLUMN_MIN_WIDTH;
 
   const { isAuthenticated, user, signOut, authStatus, authCheckFailure, retryAuthValidation } = useAuth();
 
@@ -40,88 +46,259 @@ const AccountScreen: React.FC = () => {
     refreshSubscription,
   } = useSubscription();
   const [isRefreshingAccess, setIsRefreshingAccess] = React.useState(false);
+  const [isSigningOut, setIsSigningOut] = React.useState(false);
+  // Refs block a second click before the busy state has re-rendered the button as disabled.
+  const refreshLockRef = React.useRef(false);
+  const signOutLockRef = React.useRef(false);
 
-  const navigateToSignIn = () => {
+  const navigateToRoot = (name: "SignIn" | "SignUp") => {
     let rootNavigation: any = navigation;
     while (rootNavigation?.getParent?.()) {
       rootNavigation = rootNavigation.getParent();
     }
-    rootNavigation?.navigate?.("SignIn");
-  };
-
-  const navigateToSignUp = () => {
-    let rootNavigation: any = navigation;
-    while (rootNavigation?.getParent?.()) {
-      rootNavigation = rootNavigation.getParent();
-    }
-    rootNavigation?.navigate?.("SignUp");
+    rootNavigation?.navigate?.(name);
   };
 
   const handleLogout = async () => {
+    if (signOutLockRef.current) return;
+    signOutLockRef.current = true;
+    setIsSigningOut(true);
     try {
       await signOut();
 
-      Alert.alert(
-        t("signedOut"), t("signedOutDesc")
-      );
+      // notify, not Alert.alert: the latter shows nothing on web/Electron, where narrow
+      // windows show this tab.
+      notify(t("signedOut"), t("signedOutDesc"));
     } catch (error) {
-      Alert.alert(
-        t("errorTitle"), t("unableToSignOut")
-      );
+      notify(t("errorTitle"), t("unableToSignOut"));
+    } finally {
+      signOutLockRef.current = false;
+      setIsSigningOut(false);
     }
   };
 
   const handleRefreshAccess = async () => {
-    if (isRefreshingAccess) {
-      return;
-    }
-
+    if (refreshLockRef.current) return;
+    refreshLockRef.current = true;
     try {
       setIsRefreshingAccess(true);
       await refreshSubscription(true);
-      Alert.alert(t("accessRefreshed"), t("accessRefreshedDesc"));
+      notify(t("accessRefreshed"), t("accessRefreshedDesc"));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to refresh access right now.";
-      Alert.alert(t("refreshFailed"), message);
+      const message = error instanceof Error ? error.message : t("actionFailed");
+      notify(t("refreshFailed"), message);
     } finally {
+      refreshLockRef.current = false;
       setIsRefreshingAccess(false);
     }
   };
 
   const renderSubscriptionText = () => {
+    // Translated: these lines were English in every language.
     if (subscriptionSource === "workspace" && workspace) {
-      return `Workspace access via ${workspace.name}`;
+      return t("workspaceAccessVia", { name: workspace.name });
     }
 
     if (subscriptionSource === "iap") {
-      return "Managed through App Store / Play Store";
+      return t("managedByAppStores");
     }
 
     if (subscriptionSource === "stripe") {
       return Platform.OS === "web"
-        ? "Managed through Stripe billing"
-        : "Premium individual access";
+        ? t("managedByStripe")
+        : t("premiumIndividualAccess");
     }
 
-    return "No active subscription";
+    return t("noActiveSubscription");
   };
 
-  const renderSubscriptionBadge = () => {
-    if (isSubscribed) {
-      return (
-        <View style={styles.proBadge}>
-          <Crown size={14} color="#FFFFFF" />
-          <Text style={styles.proBadgeText}>PRO</Text>
-        </View>
-      );
-    }
+  // The account's own name (it was showing the part of the email before "@" instead), falling back
+  // to that only when no name is stored.
+  const displayName = isAuthenticated
+    ? user?.name?.trim() || user?.email?.split("@")[0] || t("account")
+    : t("guestUser");
+  const initial = isAuthenticated ? displayName.trim().charAt(0).toUpperCase() : "";
 
-    return (
-      <View style={styles.freeBadge}>
-        <Text style={styles.freeBadgeText}>{t("freeTier")}</Text>
+  const badge = isSubscribed ? (
+    <View style={styles.proBadge}>
+      <Crown size={14} color="#FFFFFF" />
+      <Text style={styles.proBadgeText}>PRO</Text>
+    </View>
+  ) : (
+    <View style={styles.freeBadge}>
+      <Text style={styles.freeBadgeText}>{t("freeTier")}</Text>
+    </View>
+  );
+
+  // SIGN-IN STATUS: shown when the stored sign-in could not be confirmed with the server. The person
+  // stays signed in on this device (nothing is erased because a check failed); only the server
+  // rejecting the sign-in ends it.
+  const authNotice =
+    isAuthenticated && (authStatus === "unverified" || authStatus === "checking") ? (
+      <View style={styles.authNotice}>
+        <Text style={styles.authNoticeText}>
+          {authStatus === "checking"
+            ? t("authChecking", { defaultValue: "Checking your sign-in…" })
+            : t("authUnverifiedNotice", {
+                reason:
+                  authCheckFailure === "offline"
+                    ? t("authReasonOffline", { defaultValue: "no connection to the server" })
+                    : authCheckFailure === "server"
+                    ? t("authReasonServer", { defaultValue: "the server is busy or unavailable" })
+                    : authCheckFailure === "expired"
+                    ? t("authReasonExpired", { defaultValue: "your sign-in may have expired" })
+                    : t("authReasonUnexpected", { defaultValue: "an unexpected response" }),
+                defaultValue:
+                  "We couldn't confirm your sign-in with the server right now ({{reason}}). You are still signed in on this device and nothing has been deleted, but features that need your account may not work until it is confirmed.",
+              })}
+        </Text>
+        <TouchableOpacity
+          onPress={() => {
+            void retryAuthValidation();
+          }}
+          disabled={authStatus === "checking"}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: authStatus === "checking" }}
+          style={[styles.textButton, authStatus === "checking" ? styles.disabled : null]}
+        >
+          <RefreshCw size={14} color="#0B79B5" />
+          <Text style={styles.textButtonLabel}>
+            {t("authTryAgain", { defaultValue: "Try again" })}
+          </Text>
+        </TouchableOpacity>
       </View>
-    );
-  };
+    ) : null;
+
+  // Who is signed in: avatar, name, email and the plan badge.
+  const identityCard = (
+    <View style={styles.card}>
+      <View style={styles.identityRow}>
+        <View style={styles.avatar} accessible={false}>
+          {initial ? (
+            <Text style={styles.avatarInitial} maxFontSizeMultiplier={1.4}>
+              {initial}
+            </Text>
+          ) : (
+            <User size={28} color="#FFFFFF" />
+          )}
+        </View>
+        <View style={styles.identityText}>
+          <Text style={styles.nameText} numberOfLines={2}>
+            {displayName}
+          </Text>
+          <Text style={styles.emailText} numberOfLines={2}>
+            {isAuthenticated ? user?.email : t("signInToSync")}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.badgeRow}>{badge}</View>
+    </View>
+  );
+
+  // The stored account fields, label beside value. Only what the account already has (name and
+  // email); nothing technical (no ids) is shown.
+  const detailsCard = isAuthenticated ? (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle} accessibilityRole="header">
+        {t("accountDetails")}
+      </Text>
+      <View style={styles.detailRow}>
+        <Text style={styles.detailLabel}>{t("Is_Name")}</Text>
+        <Text style={styles.detailValue} selectable>
+          {user?.name?.trim() || "—"}
+        </Text>
+      </View>
+      <View style={[styles.detailRow, styles.detailRowLast]}>
+        <Text style={styles.detailLabel}>{t("Is_Email")}</Text>
+        <Text style={styles.detailValue} selectable>
+          {user?.email || "—"}
+        </Text>
+      </View>
+    </View>
+  ) : (
+    // Guests: the account actions are the point of this screen.
+    <View style={styles.card}>
+      <Text style={styles.cardText}>{t("signInToSync")}</Text>
+      <TouchableOpacity
+        style={styles.primaryButton}
+        onPress={() => navigateToRoot("SignIn")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.primaryButtonText}>{t("signIn")}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={styles.secondaryButton}
+        onPress={() => navigateToRoot("SignUp")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.secondaryButtonText}>{t("createAccount")}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const subscriptionCard = (
+    <View style={styles.card}>
+      <View style={styles.subscriptionTop}>
+        <View style={styles.subscriptionIcon}>
+          <Crown size={20} color="#0B9FD4" />
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Text style={styles.subscriptionTitle}>
+            {isSubscribed ? t("premiumActive") : t("freePlan")}
+          </Text>
+
+          <Text style={styles.subscriptionSubtitle}>{renderSubscriptionText()}</Text>
+        </View>
+      </View>
+
+      {workspace ? (
+        <View style={styles.workspaceBox}>
+          <View style={styles.workspaceRow}>
+            <Users size={16} color="#1F4F92" />
+            <Text style={styles.workspaceText}>{workspace.name}</Text>
+          </View>
+
+          <Text style={styles.workspaceMeta}>
+            {t("roleLabel")}: {workspace.role} • {t("statusLabel")}:{" "}
+            {workspace.memberStatus}
+          </Text>
+        </View>
+      ) : null}
+
+      {providerStatus ? (
+        <Text style={styles.providerStatus}>
+          {t("providerStatusLabel")}: {providerStatus}
+        </Text>
+      ) : null}
+
+      <TouchableOpacity
+        style={[styles.textButton, styles.refreshButton, isRefreshingAccess ? styles.disabled : null]}
+        onPress={handleRefreshAccess}
+        disabled={isRefreshingAccess}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: isRefreshingAccess, busy: isRefreshingAccess }}
+      >
+        <RefreshCw size={16} color="#0B79B5" />
+        <Text style={styles.textButtonLabel}>
+          {isRefreshingAccess ? t("refreshing") : t("refreshAccess")}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const signOutButton = isAuthenticated ? (
+    <TouchableOpacity
+      style={[styles.logoutButton, isSigningOut ? styles.disabled : null]}
+      onPress={handleLogout}
+      disabled={isSigningOut}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: isSigningOut, busy: isSigningOut }}
+    >
+      <LogOut size={18} color="#DC2626" />
+      <Text style={styles.logoutText}>{t("signOut")}</Text>
+    </TouchableOpacity>
+  ) : null;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -129,152 +306,36 @@ const AccountScreen: React.FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* HEADER */}
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>{t("account")}</Text>
-        </View>
+        {/* Centred, width-capped content: on desktop the cards must not stretch across the window. */}
+        <View style={[styles.page, twoColumns ? styles.pageWide : null]}>
+          <Text style={styles.headerTitle} accessibilityRole="header">
+            {t("profile")}
+          </Text>
 
-        {/* USER CARD */}
-        <View style={styles.profileCard}>
-          <View style={styles.avatar}>
-            <User size={28} color="#FFFFFF" />
-          </View>
+          {authNotice}
 
-          <View style={styles.profileInfo}>
-            <Text style={styles.nameText}>
-              {isAuthenticated
-                ? user?.email?.split("@")[0] ?? "User"
-                : "Guest User"}
-            </Text>
-
-            <Text style={styles.emailText}>
-              {isAuthenticated
-                ? user?.email
-                : "Sign in to sync your account"}
-            </Text>
-          </View>
-
-          {renderSubscriptionBadge()}
-        </View>
-
-        {/* SIGN-IN STATUS: shown when the stored sign-in could not be confirmed with the server.
-            The person stays signed in on this device (nothing is erased because a check failed); only
-            the server rejecting the sign-in ends it. */}
-        {isAuthenticated && (authStatus === "unverified" || authStatus === "checking") ? (
-          <View style={styles.authNotice}>
-            <Text style={styles.authNoticeText}>
-              {authStatus === "checking"
-                ? t("authChecking", { defaultValue: "Checking your sign-in…" })
-                : t("authUnverifiedNotice", {
-                    reason:
-                      authCheckFailure === "offline"
-                        ? t("authReasonOffline", { defaultValue: "no connection to the server" })
-                        : authCheckFailure === "server"
-                        ? t("authReasonServer", { defaultValue: "the server is busy or unavailable" })
-                        : authCheckFailure === "expired"
-                        ? t("authReasonExpired", { defaultValue: "your sign-in may have expired" })
-                        : t("authReasonUnexpected", { defaultValue: "an unexpected response" }),
-                    defaultValue:
-                      "We couldn't confirm your sign-in with the server right now ({{reason}}). You are still signed in on this device and nothing has been deleted, but features that need your account may not work until it is confirmed.",
-                  })}
-            </Text>
-            <TouchableOpacity
-              onPress={() => {
-                void retryAuthValidation();
-              }}
-              disabled={authStatus === "checking"}
-              style={[styles.authNoticeButton, authStatus === "checking" ? { opacity: 0.5 } : null]}
-            >
-              <RefreshCw size={14} color="#0B9FD4" />
-              <Text style={styles.authNoticeButtonText}>
-                {t("authTryAgain", { defaultValue: "Try again" })}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
-
-        {/* SUBSCRIPTION CARD */}
-        <View style={styles.subscriptionCard}>
-          <View style={styles.subscriptionTop}>
-            <View style={styles.subscriptionIcon}>
-              <Crown size={20} color="#0B9FD4" />
-            </View>
-
-            <View style={{ flex: 1 }}>
-              <Text style={styles.subscriptionTitle}>
-                {isSubscribed ? "Premium Active" : "Free Plan"}
-              </Text>
-
-              <Text style={styles.subscriptionSubtitle}>
-                {renderSubscriptionText()}
-              </Text>
-            </View>
-          </View>
-
-          {workspace ? (
-            <View style={styles.workspaceBox}>
-              <View style={styles.workspaceRow}>
-                <Users size={16} color="#1F4F92" />
-                <Text style={styles.workspaceText}>
-                  {workspace.name}
-                </Text>
+          {twoColumns ? (
+            <View style={styles.columns}>
+              <View style={styles.column}>
+                {identityCard}
+                {detailsCard}
               </View>
-
-              <Text style={styles.workspaceMeta}>
-                Role: {workspace.role} • Status:{" "}
-                {workspace.memberStatus}
-              </Text>
+              <View style={styles.column}>
+                {subscriptionCard}
+                {signOutButton}
+              </View>
             </View>
-          ) : null}
+          ) : (
+            <>
+              {identityCard}
+              {detailsCard}
+              {subscriptionCard}
+              {signOutButton}
+            </>
+          )}
 
-          {providerStatus ? (
-            <Text style={styles.providerStatus}>
-              Provider status: {providerStatus}
-            </Text>
-          ) : null}
-
-          <TouchableOpacity
-            style={[styles.refreshButton, isRefreshingAccess ? styles.refreshButtonDisabled : null]}
-            onPress={handleRefreshAccess}
-            disabled={isRefreshingAccess}
-          >
-            <RefreshCw size={16} color="#0B9FD4" />
-            <Text style={styles.refreshText}>
-              {isRefreshingAccess ? "Refreshing..." : "Refresh Access"}
-            </Text>
-          </TouchableOpacity>
+          <Text style={styles.footer}>HealthAge</Text>
         </View>
-
-        {/* AUTH SECTION */}
-        {isAuthenticated ? (
-          <TouchableOpacity
-            style={styles.logoutButton}
-            onPress={handleLogout}
-          >
-            <LogOut size={18} color="#EF4444" />
-            <Text style={styles.logoutText}>{t("signOut")}</Text>
-          </TouchableOpacity>
-        ) : (
-          <View style={styles.authButtons}>
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={navigateToSignIn}
-            >
-              <Text style={styles.primaryButtonText}>{t("signIn")}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.secondaryButton}
-              onPress={navigateToSignUp}
-            >
-              <Text style={styles.secondaryButtonText}>{t("createAccount")}</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <Text style={styles.footer}>
-          HealthAge
-        </Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -282,75 +343,76 @@ const AccountScreen: React.FC = () => {
 
 export default AccountScreen;
 
+const CARD_BORDER = "#E3ECF5";
+
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: "#fff",
+    // A light page tint so the white cards read as cards (they were white on white).
+    backgroundColor: "#F6F9FC",
   },
 
   scrollContent: {
-    padding: 20,
+    flexGrow: 1,
+    paddingHorizontal: 16,
+    paddingTop: 20,
     paddingBottom: 40,
   },
 
-  header: {
+  page: {
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+  },
+
+  pageWide: {
+    maxWidth: 960,
+  },
+
+  columns: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 24,
+    alignItems: "flex-start",
+    gap: 20,
+  },
+
+  column: {
+    flex: 1,
+    minWidth: 0,
   },
 
   headerTitle: {
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: "700",
     color: "#1f2a44",
+    marginBottom: 16,
   },
 
-  settingsButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+  card: {
     backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  authNotice: {
-    backgroundColor: "#FFF8E5",
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#F0D6BA",
-    borderRadius: 16,
-    padding: 14,
-    marginTop: 12,
-    gap: 8,
+    borderColor: CARD_BORDER,
+    padding: 18,
+    marginBottom: 16,
   },
 
-  authNoticeText: {
-    color: "#6B4E00",
-    fontSize: 13,
-    lineHeight: 18,
-  },
-
-  authNoticeButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    alignSelf: "flex-start",
-  },
-
-  authNoticeButtonText: {
-    color: "#0B9FD4",
+  cardTitle: {
+    fontSize: 15,
     fontWeight: "700",
-    fontSize: 13,
+    color: "#1f2a44",
+    marginBottom: 6,
   },
 
-  profileCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 24,
-    padding: 20,
+  cardText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: "#475569",
+    marginBottom: 14,
+  },
+
+  identityRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 18,
   },
 
   avatar: {
@@ -362,21 +424,33 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
-  profileInfo: {
+  avatarInitial: {
+    color: "#FFFFFF",
+    fontSize: 26,
+    fontWeight: "700",
+  },
+
+  identityText: {
     flex: 1,
     marginStart: 14,
+    minWidth: 0,
   },
 
   nameText: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: "700",
     color: "#1f2a44",
   },
 
   emailText: {
     marginTop: 4,
-    fontSize: 13,
+    fontSize: 14,
     color: "#64748B",
+  },
+
+  badgeRow: {
+    flexDirection: "row",
+    marginTop: 14,
   },
 
   proBadge: {
@@ -408,11 +482,75 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  subscriptionCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 24,
-    padding: 18,
-    marginBottom: 24,
+  // Label beside value; wraps under on narrow widths or large text instead of clipping.
+  detailRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    columnGap: 12,
+    rowGap: 2,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#EEF3F8",
+  },
+
+  detailRowLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 0,
+  },
+
+  detailLabel: {
+    minWidth: 96,
+    fontSize: 13,
+    color: "#64748B",
+    fontWeight: "600",
+  },
+
+  detailValue: {
+    flexShrink: 1,
+    fontSize: 15,
+    color: "#1f2a44",
+  },
+
+  authNotice: {
+    backgroundColor: "#FFF8E5",
+    borderWidth: 1,
+    borderColor: "#F0D6BA",
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
+    gap: 4,
+  },
+
+  authNoticeText: {
+    color: "#6B4E00",
+    fontSize: 13,
+    lineHeight: 18,
+  },
+
+  // Text-style action with a full-size touch target (was icon + text with no padding).
+  textButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 8,
+    minHeight: 44,
+    paddingVertical: 8,
+    paddingEnd: 8,
+  },
+
+  textButtonLabel: {
+    color: "#0B79B5",
+    fontWeight: "700",
+    fontSize: 14,
+  },
+
+  refreshButton: {
+    marginTop: 8,
+  },
+
+  disabled: {
+    opacity: 0.55,
   },
 
   subscriptionTop: {
@@ -446,7 +584,7 @@ const styles = StyleSheet.create({
   workspaceBox: {
     marginTop: 16,
     backgroundColor: "#F8FBFE",
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 14,
   },
 
@@ -457,6 +595,7 @@ const styles = StyleSheet.create({
   },
 
   workspaceText: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: "700",
     color: "#1F4F92",
@@ -474,72 +613,12 @@ const styles = StyleSheet.create({
     color: "#64748B",
   },
 
-  refreshButton: {
-    marginTop: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  refreshButtonDisabled: {
-    opacity: 0.55,
-  },
-
-  refreshText: {
-    color: "#0B9FD4",
-    fontWeight: "700",
-    fontSize: 14,
-  },
-
-  section: {
-    marginBottom: 24,
-  },
-
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#1f2a44",
-    marginBottom: 12,
-  },
-
-  menuItem: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-
-  menuLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-
-  menuIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "#EEF6FF",
-    alignItems: "center",
-    justifyContent: "center",
-    marginEnd: 12,
-  },
-
-  menuText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#1f2a44",
-  },
-
-  authButtons: {
-    marginTop: 8,
-  },
-
+  // minHeight + padding instead of fixed heights: labels grow with large accessibility text.
   primaryButton: {
     backgroundColor: "#0B9FD4",
-    height: 52,
+    minHeight: 50,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
@@ -550,10 +629,13 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "700",
+    textAlign: "center",
   },
 
   secondaryButton: {
-    height: 52,
+    minHeight: 50,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: "#D5E3F0",
@@ -566,11 +648,16 @@ const styles = StyleSheet.create({
     color: "#1F4F92",
     fontSize: 15,
     fontWeight: "700",
+    textAlign: "center",
   },
 
   logoutButton: {
-    height: 52,
-    borderRadius: 18,
+    minHeight: 50,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#F5C7C7",
     backgroundColor: "#FFFFFF",
     flexDirection: "row",
     alignItems: "center",
@@ -579,7 +666,7 @@ const styles = StyleSheet.create({
   },
 
   logoutText: {
-    color: "#EF4444",
+    color: "#DC2626",
     fontSize: 15,
     fontWeight: "700",
   },

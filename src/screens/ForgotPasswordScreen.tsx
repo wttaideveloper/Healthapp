@@ -124,6 +124,11 @@ const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({ navigation 
         }}
         autoCapitalize="none"
         keyboardType="email-address"
+        // Enter on desktop / Go on a phone keyboard submits, like the button below.
+        returnKeyType="go"
+        onSubmitEditing={() => {
+          if (!isLoading) void onRequestOtp();
+        }}
         placeholder="you@example.com"
         placeholderTextColor="#8b909b"
       />
@@ -165,6 +170,11 @@ const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({ navigation 
                 if (error) setError(null);
               }}
               secureTextEntry={!showPassword}
+              // Enter on desktop / Go on a phone keyboard submits, like the button below.
+              returnKeyType="go"
+              onSubmitEditing={() => {
+                if (!isLoading) void onResetPassword();
+              }}
               placeholder={t("atLeast8Chars")}
               placeholderTextColor="#8b909b"
             />

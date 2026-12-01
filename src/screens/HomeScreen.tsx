@@ -23,6 +23,7 @@ import {
   getDailyLimitStatus,
 } from "../components/utils/usageLimit";
 import { useResponsiveLayout } from "../components/utils/layout";
+import { confirmDialog, notify } from "../components/utils/notify";
 
 type HomeScreenProps = {
   navigation: DrawerNavigationProp<DrawerParamList, "Main">;
@@ -92,23 +93,23 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       return;
     }
 
+    // notify/confirmDialog instead of Alert.alert: on web/Electron Alert.alert shows nothing, so a
+    // free user at the limit pressed "Start" and got no response at all.
     if (status.countUnavailable) {
-      Alert.alert(t("Error"), t("dailyLimitCheckFailed"));
+      notify(t("Error"), t("dailyLimitCheckFailed"));
       return;
     }
 
-    Alert.alert(
-      `${t("dailyLimit")} : ${count}/${FREE_DAILY_TASK_LIMIT}`,
-      t("JoinPro"),
-      [
-        { text: t("Hs_Cancel"), style: "cancel" },
-        {
-          text: t("purchase"),
-          onPress: () => navigation.navigate("Purchase"),
-        },
-      ],
-      { cancelable: true }
-    );
+    // status.used, not `count`: setCount above has not re-rendered yet, so `count` is stale here.
+    const goToPurchase = await confirmDialog({
+      title: `${t("dailyLimit")} : ${status.used}/${FREE_DAILY_TASK_LIMIT}`,
+      message: t("JoinPro"),
+      confirmText: t("purchase"),
+      cancelText: t("Hs_Cancel"),
+    });
+    if (goToPurchase) {
+      navigation.navigate("Purchase");
+    }
   };
 
   if (isWebDesktop) {
