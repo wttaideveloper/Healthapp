@@ -60,10 +60,13 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
     const refreshSubscription = useCallback(async (forceLive = false) => {
         // Backend entitlement is the gate. Cached-first keeps the UI responsive.
         let result = await verifySubscriptionStatusSafe();
+        // false when a signed-in account's access could not be read from the backend this time (offline, server down).
+        let backendReachable = true;
         if (forceLive) {
             if (!accessToken) {
                 await clearCachedSubscriptionStatus();
                 result = { isValid: false, autoRenewing: false, expiryDate: null };
+                backendReachable = true;
             } else {
                 if (Platform.OS !== "web") {
                     try {
@@ -76,7 +79,10 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
                 }
 
                 const backendResult = await verifySubscriptionStatusBackend(accessToken);
-                result = backendResult ?? { isValid: false, autoRenewing: false, expiryDate: null };
+                backendReachable = backendResult !== null;
+                // Not being able to ask is not an answer. Keep what the backend last confirmed (it stops at its own end
+                // date, see verifySubscriptionStatusSafe) instead of switching a paying customer to the free tier.
+                result = backendResult ?? result;
             }
         }
 
@@ -106,15 +112,21 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
         const hasAuthenticatedUser = Boolean(accessToken && user?.id);
         const allowDirectRevenueCatEntitlement = !hasAuthenticatedUser;
 
-        const mergedIsValid = storeIapRequired
+        // Pro for a signed-in account is whatever the backend confirms. The Mac App Store build used to take the
+        // StoreKit entitlement alone, which would show Pro for a purchase the backend refused (it belongs to another
+        // account) or never verified. It now follows the backend too, and falls back to StoreKit only while the backend
+        // cannot be reached at all, so a paying customer is not locked out by a network problem.
+        const storeIapGatesPro = storeIapRequired && (!hasAuthenticatedUser || !backendReachable);
+
+        const mergedIsValid = storeIapGatesPro
             ? Boolean(revenueCat?.isValid)
             : Boolean(result.isValid) ||
               (allowDirectRevenueCatEntitlement && Boolean(revenueCat?.isValid));
-        const mergedAutoRenewing = storeIapRequired
+        const mergedAutoRenewing = storeIapGatesPro
             ? Boolean(revenueCat?.autoRenewing)
             : Boolean(result.autoRenewing) ||
               (allowDirectRevenueCatEntitlement && Boolean(revenueCat?.autoRenewing));
-        const mergedExpiry = storeIapRequired
+        const mergedExpiry = storeIapGatesPro
             ? revenueCat?.expiryDate ?? null
             : result.expiryDate && allowDirectRevenueCatEntitlement && revenueCat?.expiryDate
                 ? result.expiryDate > revenueCat.expiryDate
@@ -127,7 +139,7 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
         const source: "none" | "iap" | "workspace" | "stripe" | "mixed" =
             !mergedIsValid
                 ? "none"
-                : storeIapRequired
+                : storeIapGatesPro
                     ? "iap"
                     : allowDirectRevenueCatEntitlement && revenueCat?.isValid && result.isValid
                     ? "mixed"

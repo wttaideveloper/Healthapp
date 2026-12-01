@@ -24,11 +24,17 @@ import { useTranslation } from "react-i18next";
 import { PRO_FEATURE_KEYS } from "../components/proFeatures";
 import { usePurchaseGate } from "../components/utils/purchaseGate";
 import { isPurchaseAuthRequiredError } from "../components/utils/purchaseAuth";
+import { isDesktopBillingAvailable, isExternalBillingOpenError } from "../components/utils/desktopBilling";
 // This screen only runs on web/Electron, where Alert.alert shows nothing: messages go through
 // notify (window.alert) so sign-in prompts and checkout errors are actually seen.
 import { notify } from "../components/utils/notify";
 
 const PENDING_STRIPE_CHECKOUT_KEY = "pending_stripe_checkout_started_at";
+
+// The plan price shown on web. There is no pricing endpoint or setting to read it from (the amount is the Stripe price
+// behind STRIPE_PRICE_ID_ANNUAL on the server), so this is the same fixed $49/year the native screen falls back to.
+// It is the existing value, not a new one: if the Stripe price ever changes, change it here and in PurchaseScreen.tsx.
+const WEB_PLAN_PRICE = "$49";
 
 const PurchaseScreenWeb: React.FC = () => {
   const { t } = useTranslation();
@@ -53,6 +59,7 @@ const PurchaseScreenWeb: React.FC = () => {
     const [isPollingStripe, setIsPollingStripe] = useState(false);
 
     const isDesktop = width > 900;
+    const isNarrow = width < 600;
     const openExternalUrl = async (url: string) => {
         try {
             await Linking.openURL(url);
@@ -174,6 +181,37 @@ const PurchaseScreenWeb: React.FC = () => {
         }
     }, [pollStripeEntitlement]);
 
+    // Desktop app (Windows / macOS): Stripe opens in the user's browser, so the app never sees the
+    // payment finish (the success page loads in that browser, not here). When the person comes back
+    // to the app within 10 minutes of starting a checkout, read their access status once so a
+    // completed payment shows up without a manual refresh.
+    const returnRefreshRunningRef = React.useRef(false);
+    useEffect(() => {
+        if (typeof window === "undefined" || !isDesktopBillingAvailable()) return;
+
+        const onWindowFocus = () => {
+            const startedAt = Number(window.localStorage.getItem(PENDING_STRIPE_CHECKOUT_KEY) ?? 0);
+            const recent = Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt < 10 * 60 * 1000;
+            if (!recent || returnRefreshRunningRef.current) return;
+
+            returnRefreshRunningRef.current = true;
+            refreshAccessStatus()
+                .then((status) => {
+                    if (status?.isValid) {
+                        window.localStorage.removeItem(PENDING_STRIPE_CHECKOUT_KEY);
+                    }
+                    setNotice(describeEntitlement(status));
+                })
+                .catch(() => undefined)
+                .finally(() => {
+                    returnRefreshRunningRef.current = false;
+                });
+        };
+
+        window.addEventListener("focus", onWindowFocus);
+        return () => window.removeEventListener("focus", onWindowFocus);
+    }, [refreshAccessStatus, describeEntitlement]);
+
     // One action at a time. `actionLoading` only disables the buttons after a re-render; the ref
     // changes synchronously, so a fast double click cannot start two checkout or billing-portal
     // sessions in the meantime.
@@ -200,7 +238,9 @@ const PurchaseScreenWeb: React.FC = () => {
                     goToSignIn();
                     return;
                 }
-                const message = e instanceof Error ? e.message : t("actionFailed");
+                const message = isExternalBillingOpenError(e)
+                    ? t("billingOpenFailed")
+                    : e instanceof Error ? e.message : t("actionFailed");
                 notify(t("errorTitle"), message);
             }
         });
@@ -221,7 +261,9 @@ const PurchaseScreenWeb: React.FC = () => {
                     goToSignIn();
                     return;
                 }
-                const message = e instanceof Error ? e.message : t("actionFailed");
+                const message = isExternalBillingOpenError(e)
+                    ? t("billingOpenFailed")
+                    : e instanceof Error ? e.message : t("actionFailed");
                 notify(t("errorTitle"), message);
             }
         });
@@ -252,14 +294,14 @@ const PurchaseScreenWeb: React.FC = () => {
             {/* Header Section */}
             <View style={styles.header}>
                 <Text style={styles.preHeading}>{t("upgradeYourExperience")}</Text>
-                <Text style={styles.mainHeading}>Health Age <Text style={styles.blue}>Pro</Text></Text>
+                <Text style={[styles.mainHeading, isNarrow ? styles.mainHeadingNarrow : null]}>Health Age <Text style={styles.blue}>Pro</Text></Text>
                 <Text style={styles.subHeading}>{t("premiumSubtitle")}</Text>
             </View>
 
-            <View style={[styles.grid, isDesktop ? styles.row : styles.column]}>
+            <View style={[styles.grid, isDesktop ? styles.row : styles.column, isNarrow ? styles.gridNarrow : null]}>
 
                 {/* Left Column: Benefits (The "Why") */}
-                <View style={styles.card}>
+                <View style={[styles.card, isNarrow ? styles.cardNarrow : null]}>
                     <Text style={styles.cardTitle}>{t("proFeatures")}</Text>
                     {PRO_FEATURE_KEYS.map((key) => (
                         <View key={key} style={styles.featureRow}>
@@ -270,10 +312,10 @@ const PurchaseScreenWeb: React.FC = () => {
                 </View>
 
                 {/* Middle Column: Subscription (The "Action") */}
-                <View style={[styles.card, styles.highlightCard]}>
+                <View style={[styles.card, styles.highlightCard, isNarrow ? styles.cardNarrow : null]}>
                     <Text style={styles.cardTitle}>{t("annualPlan")}</Text>
                     {canPurchase ? (
-                        <Text style={styles.price}>$49<Text style={styles.period}>{t("perYear")}</Text></Text>
+                        <Text style={styles.price}>{WEB_PLAN_PRICE}<Text style={styles.period}>{t("perYear")}</Text></Text>
                     ) : null}
                     {notice ? (
                         <View style={styles.noticeBox}>
@@ -284,22 +326,22 @@ const PurchaseScreenWeb: React.FC = () => {
                     {!canPurchase ? (
                         // Guest: no price, Subscribe or refresh - only the way to sign in. Pro is
                         // bought by, and belongs to, a HealthAge account.
-                        <View style={styles.activeContainer}>
-                            <Text style={styles.activeText}>{t("signInRequired")}</Text>
-                            <Text style={styles.statusText}>{t("purchaseRequiresAccountDesc")}</Text>
+                        <View style={styles.guestContainer}>
+                            <Text style={styles.guestTitle}>{t("signInRequired")}</Text>
+                            <Text style={styles.guestDesc}>{t("purchaseRequiresAccountDesc")}</Text>
                             <TouchableOpacity
                                 style={styles.subscribeBtn}
                                 onPress={() => goToSignIn("SignIn")}
                                 accessibilityRole="button"
                             >
-                                <Text style={styles.subscribeBtnText}>{t("signIn")}</Text>
+                                <Text style={styles.subscribeBtnText} numberOfLines={1}>{t("signIn")}</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
-                                style={styles.refreshButton}
+                                style={styles.createAccountButton}
                                 onPress={() => goToSignIn("SignUp")}
                                 accessibilityRole="button"
                             >
-                                <Text style={styles.refreshLink}>{t("createAccount")}</Text>
+                                <Text style={styles.createAccountLink}>{t("createAccount")}</Text>
                             </TouchableOpacity>
                         </View>
                     ) : isSubscribed ? (
@@ -380,15 +422,17 @@ const PurchaseScreenWeb: React.FC = () => {
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
-    content: { paddingVertical: 60, alignItems: "center", paddingHorizontal: 20 },
+    content: { paddingVertical: 40, alignItems: "center", paddingHorizontal: 20 },
     center: { flex: 1, justifyContent: "center", alignItems: "center" },
-    header: { alignItems: "center", marginBottom: 50 },
+    header: { alignItems: "center", marginBottom: 32 },
     preHeading: { color: "#3B82F6", fontWeight: "800", fontSize: 12, letterSpacing: 1.5 },
-    mainHeading: { fontSize: 42, fontWeight: "900", color: "#0F172A", marginTop: 10 },
+    mainHeading: { fontSize: 42, fontWeight: "900", color: "#0F172A", marginTop: 8 },
+    mainHeadingNarrow: { fontSize: 32 },
     blue: { color: "#3B82F6" },
-    subHeading: { color: "#64748B", fontSize: 18, marginTop: 12, textAlign: "center", maxWidth: 600 },
+    subHeading: { color: "#64748B", fontSize: 17, lineHeight: 26, marginTop: 10, textAlign: "center", maxWidth: 600 },
 
     grid: { width: "100%", maxWidth: 1100, gap: 24 },
+    gridNarrow: { gap: 16 },
     row: { flexDirection: "row", alignItems: "stretch" },
     column: { flexDirection: "column" },
 
@@ -396,7 +440,8 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: "#FFFFFF",
         borderRadius: 24,
-        padding: 32,
+        padding: 28,
+        minWidth: 0,
         borderWidth: 1,
         borderColor: "#E2E8F0",
         shadowColor: "#000",
@@ -405,22 +450,24 @@ const styles = StyleSheet.create({
         elevation: 2,
     },
     highlightCard: {
+        // No scale transform: it made this card larger than its neighbour, misaligned the pair and pushed the page
+        // wider than the viewport. The blue border carries the emphasis.
         borderColor: "#3B82F6",
         borderWidth: 2,
-        transform: [{ scale: 1.02 }],
     },
+    cardNarrow: { padding: 20 },
     organizationQuestion: {
         flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
     },
     organizationChevron: { color: "#64748B", fontSize: 12, fontWeight: "800", marginStart: 10 },
-    cardTitle: { fontSize: 20, fontWeight: "700", color: "#0F172A", marginBottom: 20 },
+    cardTitle: { fontSize: 20, fontWeight: "700", color: "#0F172A", marginBottom: 16 },
     cardSub: { color: "#64748B", fontSize: 14, marginBottom: 15 },
 
-    featureRow: { flexDirection: "row", marginBottom: 16, alignItems: "center" },
-    check: { color: "#10B981", fontWeight: "900", marginEnd: 12 },
-    featureText: { color: "#475569", fontSize: 15 },
+    featureRow: { flexDirection: "row", marginBottom: 14, alignItems: "flex-start" },
+    check: { color: "#10B981", fontWeight: "900", marginEnd: 12, lineHeight: 22 },
+    featureText: { color: "#475569", fontSize: 15, lineHeight: 22, flex: 1 },
 
     price: { fontSize: 48, fontWeight: "800", color: "#0F172A" },
     period: { fontSize: 16, color: "#64748B", fontWeight: "400" },
@@ -436,15 +483,22 @@ const styles = StyleSheet.create({
     },
     tagText: { color: "#FFF", fontSize: 10, fontWeight: "900" },
 
+    // Full width of its container, never narrower than its label: the same button is used for Sign In and for Subscribe.
     subscribeBtn: {
         backgroundColor: "#3B82F6",
-        paddingVertical: 16,
+        minHeight: 48,
+        minWidth: 160,
+        paddingVertical: 12,
+        paddingHorizontal: 24,
         borderRadius: 12,
         alignItems: "center",
-        marginTop: 24,
+        justifyContent: "center",
+        alignSelf: "stretch",
+        flexShrink: 0,
+        marginTop: 20,
     },
     disabledBtn: { opacity: 0.7 },
-    subscribeBtnText: { color: "#FFF", fontWeight: "700", fontSize: 16 },
+    subscribeBtnText: { color: "#FFF", fontWeight: "700", fontSize: 16, textAlign: "center" },
     noticeBox: {
         backgroundColor: "#EFF6FF",
         borderColor: "#BFDBFE",
@@ -474,6 +528,13 @@ const styles = StyleSheet.create({
     },
     activateBtnText: { color: "#0F172A", fontWeight: "600" },
 
+    // Signed-out plan card: left-aligned like the card title, with controls that fill the card instead of shrinking to their text.
+    guestContainer: { alignSelf: "stretch", marginTop: 4 },
+    guestTitle: { fontSize: 18, fontWeight: "700", color: "#0F172A" },
+    guestDesc: { fontSize: 14, lineHeight: 21, color: "#64748B", marginTop: 6 },
+    createAccountButton: { alignSelf: "center", paddingVertical: 10, paddingHorizontal: 8, marginTop: 8 },
+    createAccountLink: { color: "#3B82F6", fontSize: 14, fontWeight: "600", textAlign: "center", textDecorationLine: "underline" },
+
     manageBtn: { marginTop: 20 },
     activeContainer: { marginTop: 20, alignItems: "center" },
     activeText: { color: "#10B981", fontWeight: "700", fontSize: 14 },
@@ -488,11 +549,12 @@ const styles = StyleSheet.create({
     },
     pendingText: { color: "#3B82F6", fontSize: 14, fontWeight: "700" },
 
-    secureText: { fontSize: 12, color: "#94A3B8", textAlign: "center", marginTop: 16 },
+    // Sits at the bottom of the plan card when the card is stretched to match its neighbour, instead of leaving a gap beneath the button.
+    secureText: { fontSize: 12, color: "#94A3B8", textAlign: "center", marginTop: "auto", paddingTop: 16 },
     refreshButton: { alignItems: "center" },
     refreshLink: { color: "#3B82F6", fontSize: 13, textAlign: "center", marginTop: 20, textDecorationLine: "underline" },
 
-    footer: { marginTop: 60, maxWidth: 800 },
+    footer: { marginTop: 40, width: "100%", maxWidth: 800 },
     footerText: { textAlign: "center", color: "#94A3B8", fontSize: 12, lineHeight: 18 },
     footerLinks: { flexDirection: "row", justifyContent: "center", alignItems: "center", marginTop: 8 },
     footerLink: { color: "#3B82F6", fontSize: 13, fontWeight: "700", textDecorationLine: "underline" },

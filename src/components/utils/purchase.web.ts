@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Linking } from "react-native";
 import { apiRequest, getApiRoot } from "./api";
 import { assertPurchaseIdentity, type PurchaseIdentity } from "./purchaseAuth";
+import { openBillingPageInDesktopBrowser } from "./desktopBilling";
 
 export type { PurchaseIdentity } from "./purchaseAuth";
 
@@ -226,6 +227,27 @@ export const restorePurchases = async (identity?: PurchaseIdentity): Promise<nev
 
 export const syncRevenueCatStatusToBackend = async (): Promise<SubscriptionStatus | null> => null;
 
+// Store purchases do not exist on web (Stripe is confirmed by the Purchase screen's own polling), so there is nothing to
+// confirm. These keep the module shape identical to purchase.ts for the screens shared with native.
+export type { ConfirmationOutcome } from "./purchaseConfirmation";
+
+export const confirmSubscriptionWithBackend = async (): Promise<{
+  outcome: { kind: "no_purchase" };
+  status: SubscriptionStatus | null;
+}> => ({ outcome: { kind: "no_purchase" }, status: null });
+
+// Shared with native so screens that import them (upgradeModal) resolve the same names on web.
+export const USER_FACING_SUBSCRIPTION_ERROR = "Unable to load subscriptions. Please try again.";
+export const ACCOUNT_VERIFICATION_ERROR =
+  "We couldn't confirm your account with the store, so nothing was started. Please check your connection and try again.";
+export const logStoreError = (context: string, error: unknown): void => {
+  const message = error instanceof Error ? error.message : String(error ?? "Unknown store error");
+  console.warn(`[Billing:${context}]`, message);
+};
+
+export const isPurchasePendingError = (): boolean => false;
+export const isPurchaseAlreadyOwnedError = (): boolean => false;
+
 export const cancelSubscription = async (): Promise<void> => {
   throw new Error("Manage subscription is not supported on web.");
 };
@@ -250,6 +272,15 @@ export const startStripeCheckout = async (identity: PurchaseIdentity): Promise<v
   }
 
   if (typeof window !== "undefined") {
+    // Desktop app (Windows / macOS): Stripe opens in the user's default browser, handed over by the
+    // main process. The app window cannot navigate to it itself (it only shows the app's own
+    // pages), which used to leave Subscribe doing nothing. A failure throws, so the caller can say
+    // so and stop its loading state. In a normal browser this returns false and the page redirects
+    // as before. The success / cancel return URLs sent above are unchanged.
+    if (await openBillingPageInDesktopBrowser("checkout", url)) {
+      window.localStorage.setItem(PENDING_STRIPE_CHECKOUT_KEY, String(Date.now()));
+      return;
+    }
     window.localStorage.setItem(PENDING_STRIPE_CHECKOUT_KEY, String(Date.now()));
     window.location.assign(url);
     return;
@@ -276,6 +307,10 @@ export const startStripePortal = async (identity: PurchaseIdentity): Promise<voi
   }
 
   if (typeof window !== "undefined") {
+    // Desktop app: open the billing portal in the user's browser (see startStripeCheckout).
+    if (await openBillingPageInDesktopBrowser("portal", url)) {
+      return;
+    }
     window.location.assign(url);
     return;
   }

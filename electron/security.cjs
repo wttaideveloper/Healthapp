@@ -37,6 +37,51 @@ function getAllowedExternalUrl(rawUrl) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Stripe pages opened in the user's browser
+//
+// Stripe Checkout (subscribe) and the Stripe billing portal (manage) must open in the user's own
+// browser, never inside the app window. The renderer asks the main process to open the page the
+// backend returned (electron/billing.cjs); this is the ONLY thing that request may open. It is
+// deliberately narrower than getAllowedExternalUrl above: one exact Stripe host per kind, https on
+// the default port, no credentials. Stripe Checkout URLs end in a very long "#fid..." fragment, so
+// the length cap here is far higher than the 4096 used for ordinary links (a Checkout URL over 4096
+// characters was being refused, silently).
+// ------------------------------------------------------------------------------------------------
+
+const STRIPE_BILLING_HOSTS = Object.freeze({
+  checkout: "checkout.stripe.com",
+  portal: "billing.stripe.com",
+});
+
+const MAX_STRIPE_BILLING_URL_LENGTH = 16384;
+
+/**
+ * Returns the normalised URL when `rawUrl` is a Stripe page of the given `kind` ("checkout" or
+ * "portal") that may be opened in the browser, otherwise null.
+ */
+function getAllowedStripeBillingUrl(kind, rawUrl) {
+  const expectedHost =
+    typeof kind === "string" && Object.prototype.hasOwnProperty.call(STRIPE_BILLING_HOSTS, kind)
+      ? STRIPE_BILLING_HOSTS[kind]
+      : undefined;
+  if (!expectedHost) return null;
+  if (typeof rawUrl !== "string" || rawUrl.length === 0 || rawUrl.length > MAX_STRIPE_BILLING_URL_LENGTH) {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.hostname !== expectedHost) return null;
+  if (parsed.port !== "") return null;
+  if (parsed.username || parsed.password) return null;
+  return parsed.toString();
+}
+
+// ------------------------------------------------------------------------------------------------
 // Navigation
 //
 // The window may only ever show the app's own origin. A link or redirect to anywhere else is
@@ -114,7 +159,9 @@ module.exports = {
   ALLOWED_PERMISSIONS,
   CONTENT_SECURITY_POLICY,
   SECURITY_HEADERS,
+  STRIPE_BILLING_HOSTS,
   getAllowedExternalUrl,
+  getAllowedStripeBillingUrl,
   isAppOriginUrl,
   isPermissionAllowed,
 };

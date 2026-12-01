@@ -25,14 +25,15 @@ import {
   getSubscriptions,
   getSubscriptionSummaries,
   initIAP,
+  confirmSubscriptionWithBackend,
   isNativeStorePurchaseEnabled,
+  isPurchaseAlreadyOwnedError,
   isPurchaseCancelledError,
+  isPurchasePendingError,
   purchaseSubscription,
   restorePurchases,
   startStripeCheckout,
   startStripePortal,
-  syncRevenueCatStatusToBackend,
-  verifySubscriptionStatusBackend,
   verifySubscriptionStatusRevenueCat,
   ACCOUNT_VERIFICATION_ERROR,
   USER_FACING_SUBSCRIPTION_ERROR,
@@ -44,6 +45,7 @@ import { useTranslation } from "react-i18next";
 import { PRO_FEATURE_KEYS } from "../components/proFeatures";
 import { usePurchaseGate } from "../components/utils/purchaseGate";
 import { isPurchaseAuthRequiredError } from "../components/utils/purchaseAuth";
+import { messageKeysFor, type ConfirmAction } from "../components/utils/purchaseConfirmation";
 
 const FALLBACK_PLAN_PRICE = "$49/year";
 const FALLBACK_PLAN_DESCRIPTION = "Annual Pro subscription";
@@ -82,6 +84,10 @@ const PurchaseScreen: React.FC = () => {
   const [selectedPackageIdentifier, setSelectedPackageIdentifier] = useState<string | null>(null);
   const [storeError, setStoreError] = useState<string | null>(null);
   const [webNotice, setWebNotice] = useState<string | null>(null);
+  // What to tell the person about a purchase the store has taken that the backend has not confirmed (yet).
+  const [confirmNotice, setConfirmNotice] = useState<
+    null | "confirming" | "pending" | "claim_required" | "owned_by_another" | "store_pending"
+  >(null);
 
   const openExternalUrl = React.useCallback(async (url: string) => {
     try {
@@ -296,6 +302,71 @@ const PurchaseScreen: React.FC = () => {
     }, [loadNativePlanOptions])
   );
 
+  // Buying, Restore Purchases, Check again and Refresh status all end here. The backend verifies the purchase with
+  // RevenueCat and answers; Pro is shown only when it confirms (refreshSubscription then reads the backend's access).
+  // A purchase the store has already charged is never reported as failed: while the backend catches up the person sees
+  // "confirming", and if it takes longer, "your payment went through, you do not need to pay again".
+  const runBackendConfirmation = async (action: ConfirmAction) => {
+    setConfirmNotice(action === "purchase" ? "confirming" : null);
+    try {
+      const { outcome } = await confirmSubscriptionWithBackend(identity.accessToken as string, action, () =>
+        setConfirmNotice("confirming")
+      );
+      await refreshSubscription(true).catch((refreshError) => logStoreError("confirm-refresh", refreshError));
+
+      setConfirmNotice(
+        outcome.kind === "pending"
+          ? "pending"
+          : outcome.kind === "claim_required"
+            ? "claim_required"
+            : outcome.kind === "owned_by_another"
+              ? "owned_by_another"
+              : null
+      );
+      const keys = messageKeysFor(outcome.kind, action);
+      Alert.alert(t(keys.title), t(keys.body));
+      return outcome;
+    } catch (error) {
+      setConfirmNotice(action === "purchase" ? "pending" : null);
+      throw error;
+    }
+  };
+
+  // The person already paid and is asking us to look again: they must not be sent back to the store.
+  const handleCheckAgain = async () => {
+    if (actionLoading || !canPurchase) return;
+    setActionLoading(true);
+    try {
+      await runBackendConfirmation("restore");
+    } catch (error) {
+      if (isPurchaseAuthRequiredError(error)) {
+        goToSignIn();
+        return;
+      }
+      logStoreError("check-again", error);
+      Alert.alert(t("refreshFailed"), t("subscriptionStatusUnreadable"));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Someone who bought while signed out, and has since signed in, still has that subscription in the store. The backend
+  // does not hand a purchase to whichever account signs in next, so Pro is not on yet: point them at Restore Purchases.
+  React.useEffect(() => {
+    if (!canPurchase || isSubscribed || Platform.OS === "web" || !isNativeStorePurchaseEnabled()) return;
+    let cancelled = false;
+    verifySubscriptionStatusRevenueCat()
+      .then((status) => {
+        if (!cancelled && status?.isValid) {
+          setConfirmNotice((current) => current ?? "claim_required");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [canPurchase, isSubscribed]);
+
   const handleSubscribe = async () => {
     if (actionLoading) return;
 
@@ -313,6 +384,7 @@ const PurchaseScreen: React.FC = () => {
       return;
     }
 
+    let charged = false;
     setActionLoading(true);
     try {
       if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
@@ -325,42 +397,18 @@ const PurchaseScreen: React.FC = () => {
       await ensureRevenueCatCustomer(identity);
       const existingStoreStatus = await verifySubscriptionStatusRevenueCat();
       if (existingStoreStatus?.isValid) {
-        await refreshSubscription(true);
-        const backendStatus = await verifySubscriptionStatusBackend(identity.accessToken as string);
-        if (backendStatus?.isValid) {
-          Alert.alert(t("subscriptionActive"), t("subscriptionActiveDesc"));
-          return;
-        }
-
-        Alert.alert(
-          t("alreadySubscribedAppleId"),
-          t("alreadySubscribedAppleIdDesc")
-        );
+        // This store account already has an active subscription. Never charge again: ask the backend about it. As an
+        // explicit restore, because the person is asking for this subscription to be theirs.
+        await runBackendConfirmation("restore");
         return;
       }
       const packages = await getSubscriptions();
       // purchaseSubscription logs RevenueCat in as this account before the store sheet opens, and
       // refuses to continue if it cannot.
       await purchaseSubscription(packages, selectedPackageIdentifier, identity);
-      // The store charge has already succeeded here. If the backend cannot confirm it (for
-      // example HTTP 503 REVENUECAT_VERIFICATION_UNAVAILABLE) Premium stays locked, and we say so
-      // instead of reporting a failed purchase. "Refresh Status" is the retry path.
-      let syncedStatus: Awaited<ReturnType<typeof syncRevenueCatStatusToBackend>> = null;
-      let syncFailed = false;
-      try {
-        syncedStatus = await syncRevenueCatStatusToBackend(identity.accessToken as string, identity.userId ?? null, "purchase");
-      } catch (syncError) {
-        logStoreError("subscribe-sync", syncError);
-        syncFailed = true;
-      }
-      await refreshSubscription(true).catch((refreshError) => logStoreError("subscribe-refresh", refreshError));
-      if (syncFailed) {
-        Alert.alert(t("purchasePending"), t("purchasePendingDesc"));
-      } else if (syncedStatus?.isValid) {
-        Alert.alert(t("UpgradeComplete"), t("subscriptionActiveUnlocked"));
-      } else {
-        Alert.alert(t("purchaseSynced"), t("purchaseSyncedDesc"));
-      }
+      // From here the store HAS charged the person. Nothing below may be presented as a failed purchase.
+      charged = true;
+      await runBackendConfirmation("purchase");
     } catch (error) {
       if (isPurchaseCancelledError(error)) {
         return;
@@ -368,6 +416,30 @@ const PurchaseScreen: React.FC = () => {
       if (isPurchaseAuthRequiredError(error)) {
         // Signed out meanwhile (or the guard was bypassed): nothing was charged; sign in first.
         goToSignIn();
+        return;
+      }
+      if (isPurchasePendingError(error)) {
+        // The store is still settling the payment (for example Ask to Buy). Not refused, not failed.
+        setConfirmNotice("store_pending");
+        Alert.alert(t("purchasePending"), t("purchaseStorePendingDesc"));
+        return;
+      }
+      if (isPurchaseAlreadyOwnedError(error)) {
+        // This store account already owns the subscription: confirm it instead of charging again.
+        try {
+          await runBackendConfirmation("restore");
+        } catch (confirmError) {
+          logStoreError("subscribe-owned", confirmError);
+          Alert.alert(t("refreshFailed"), t("subscriptionStatusUnreadable"));
+        }
+        return;
+      }
+      if (charged) {
+        // The store took the payment; only the confirmation hit a problem. Say so, and that nothing more is owed.
+        logStoreError("subscribe-confirm", error);
+        setConfirmNotice("pending");
+        const keys = messageKeysFor("pending", "purchase");
+        Alert.alert(t(keys.title), t(keys.body));
         return;
       }
       logStoreError("subscribe", error);
@@ -408,35 +480,10 @@ const PurchaseScreen: React.FC = () => {
     setActionLoading(true);
     try {
       await initIAP();
-      const restoredStatus = await restorePurchases(identity);
-      if (!restoredStatus?.isValid) {
-        Alert.alert(t("noPurchasesFound"), t("noPurchasesFoundDesc"));
-        return;
-      }
-
-      // The backend claims the purchase for this account only if nobody owns it yet; a purchase
-      // already owned by another account is refused (HTTP 409) and is never moved.
-      let syncedStatus: Awaited<ReturnType<typeof syncRevenueCatStatusToBackend>> = null;
-      let syncFailed = false;
-      try {
-        syncedStatus = await syncRevenueCatStatusToBackend(identity.accessToken as string, identity.userId ?? null, "restore");
-      } catch (syncError) {
-        logStoreError("restore-sync", syncError);
-        syncFailed = true;
-      }
-      await refreshSubscription(true).catch((refreshError) => logStoreError("restore-refresh", refreshError));
-
-      if (syncFailed) {
-        // Found in the store but not confirmed by the backend: do not claim success.
-        Alert.alert(t("restorePending"), t("restorePendingDesc"));
-      } else if (syncedStatus?.isValid || restoredStatus.isValid) {
-        Alert.alert(t("restoreComplete"), t("restoreCompleteDesc"));
-      } else {
-        Alert.alert(
-          t("restorePending"),
-          t("restorePendingDesc")
-        );
-      }
+      // Re-attach the store's purchases to this account's RevenueCat customer, then let the backend verify. What this
+      // device reports is not trusted either way: the backend's answer decides, whether or not the SDK saw anything.
+      await restorePurchases(identity);
+      await runBackendConfirmation("restore");
     } catch (error) {
       if (isPurchaseAuthRequiredError(error)) {
         goToSignIn();
@@ -487,7 +534,12 @@ const PurchaseScreen: React.FC = () => {
     if (actionLoading) return;
     setActionLoading(true);
     try {
-      await refreshSubscription(true);
+      if (Platform.OS !== "web" && isNativeStorePurchaseEnabled() && canPurchase) {
+        // Same authoritative path as buying and restoring; it only reports, it does not claim anything.
+        await runBackendConfirmation("status_check");
+      } else {
+        await refreshSubscription(true);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to refresh status";
       Alert.alert(t("refreshFailed"), message);
@@ -691,6 +743,41 @@ const PurchaseScreen: React.FC = () => {
               </View>
             ) : null}
 
+            {confirmNotice ? (
+              <View style={[styles.accountPromptCard, webContentWidthStyle ?? undefined]}>
+                {confirmNotice === "confirming" ? (
+                  <ActivityIndicator size="small" color="#0B9FD4" style={{ marginBottom: 8 }} />
+                ) : null}
+                <Text style={styles.accountPromptText}>
+                  {t(
+                    confirmNotice === "confirming"
+                      ? "purchaseConfirmingDesc"
+                      : confirmNotice === "pending"
+                        ? "purchaseConfirmPendingDesc"
+                        : confirmNotice === "store_pending"
+                          ? "purchaseStorePendingDesc"
+                          : confirmNotice === "claim_required"
+                            ? "subscriptionClaimRequiredDesc"
+                            : "subscriptionOwnedByAnotherDesc"
+                  )}
+                </Text>
+                {confirmNotice === "pending" || confirmNotice === "claim_required" ? (
+                  <View style={styles.accountPromptRow}>
+                    <TouchableOpacity
+                      style={styles.accountPromptBtn}
+                      onPress={handleCheckAgain}
+                      disabled={actionLoading}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.accountPromptBtnText}>
+                        {confirmNotice === "claim_required" ? t("restorePurchases") : t("checkAgain")}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
             <View style={styles.planCard}>
               <Text style={styles.planPrice}>{planPrice}</Text>
               <Text style={styles.planName}>{planTitle}</Text>
@@ -719,6 +806,16 @@ const PurchaseScreen: React.FC = () => {
                 disabled={actionLoading || Boolean(storeError)}
               >
                 <Text style={styles.refreshText}>{t("restorePurchases")}</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {Platform.OS !== "web" && isNativeStorePurchaseEnabled() && canPurchase ? (
+              <TouchableOpacity
+                style={{ marginTop: 10, alignItems: "center" }}
+                onPress={handleManualStatusRefresh}
+                disabled={actionLoading}
+              >
+                <Text style={styles.refreshText}>{t("refreshStatus")}</Text>
               </TouchableOpacity>
             ) : null}
 

@@ -6,6 +6,7 @@ const { registerReportPdfIpc, cleanupStaleShareFiles } = require("./reportPdf.cj
 const historyRecovery = require("./historyRecovery.cjs");
 const { registerHistoryRecoveryIpc } = historyRecovery;
 const { registerAppInfoIpc } = require("./appInfo.cjs");
+const { registerBillingIpc } = require("./billing.cjs");
 const { resolveDistFile, isAppRoute } = require("./staticPaths.cjs");
 const {
   SECURITY_HEADERS,
@@ -452,6 +453,11 @@ if (!hasSingleInstanceLock) {
     });
     // Installed version and distribution channel for the app update check (read-only).
     registerAppInfoIpc({
+      getMainWindow: () => activeWindow,
+      getAppOrigin: () => appOrigin
+    });
+    // Opens Stripe Checkout / the billing portal in the user's browser (Stripe URLs only).
+    registerBillingIpc({
       getMainWindow: () => activeWindow,
       getAppOrigin: () => appOrigin
     });

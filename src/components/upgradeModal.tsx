@@ -25,7 +25,7 @@ import {
   initIAP,
   isNativeStorePurchaseEnabled,
   restorePurchases,
-  syncRevenueCatStatusToBackend,
+  confirmSubscriptionWithBackend,
   logStoreError,
   ACCOUNT_VERIFICATION_ERROR,
   USER_FACING_SUBSCRIPTION_ERROR,
@@ -33,6 +33,7 @@ import {
 import { startEnd, useDirection } from "./utils/rtl";
 import { usePurchaseGate } from "./utils/purchaseGate";
 import { isPurchaseAuthRequiredError } from "./utils/purchaseAuth";
+import { messageKeysFor } from "./utils/purchaseConfirmation";
 
 interface upgradeModalProps {
   visible: boolean;
@@ -156,35 +157,20 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
     setRestoring(true);
     try {
       await initIAP();
-      const restoredStatus = await restorePurchases(identity);
-      if (!restoredStatus?.isValid) {
-        Alert.alert(t("noPurchasesFound"), t("noPurchasesFoundDesc"));
-        return;
-      }
-
-      let syncFailed = false;
-      try {
-        await syncRevenueCatStatusToBackend(
-          identity.accessToken as string,
-          identity.userId ?? null,
-          "restore"
-        );
-      } catch (syncError) {
-        logStoreError("restoreModalSync", syncError);
-        syncFailed = true;
-      }
+      // Re-attach the store's purchases to this account's RevenueCat customer, then let the backend verify. What this
+      // device reports is not trusted either way: the backend's answer decides (the same path as the Purchase screen).
+      await restorePurchases(identity);
+      const { outcome } = await confirmSubscriptionWithBackend(identity.accessToken as string, "restore");
       await refreshSubscription(true).catch((refreshError) =>
         logStoreError("restoreModalRefresh", refreshError)
       );
 
-      if (syncFailed) {
-        // Found in the store but not confirmed by the backend: keep the modal open, no success claim.
-        Alert.alert(t("restorePending"), t("restorePendingDesc"));
-        return;
+      const keys = messageKeysFor(outcome.kind, "restore");
+      Alert.alert(t(keys.title), t(keys.body));
+      // Close only once Pro is actually on. Anything else keeps the modal open with an honest explanation.
+      if (outcome.kind === "confirmed") {
+        onClose();
       }
-
-      Alert.alert(t("restoreComplete"), t("restoreCompleteDesc"));
-      onClose();
     } catch (error) {
       if (isPurchaseAuthRequiredError(error)) {
         onClose();

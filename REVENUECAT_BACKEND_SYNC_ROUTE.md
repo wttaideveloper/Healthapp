@@ -1,148 +1,37 @@
-# Backend Sync Route for RevenueCat (HealthAge)
+# Backend sync route for RevenueCat (HealthAge)
 
-Use this route to receive app-side RevenueCat snapshots and keep backend license status authoritative.
+> Rewritten. The earlier version of this file described a route (`/licenses/revenuecat/sync`) and a request body (`isActive`,
+> `expiryDate`, transaction ids) that the backend no longer uses. The backend now decides who has Pro; the app only asks.
+> The authoritative design is `Healthapp-Backend/docs/SUBSCRIPTION_VERIFICATION.md`.
 
-## API Base + Auth
-- Base path: `/api/v1`
-- Protected routes require header: `Authorization: Bearer <access_token>`
+## What the app does
 
-## Backend Route Map (Frontend Use)
-- `POST /api/v1/auth/register`
-- `POST /api/v1/auth/login`
-- `GET /api/v1/auth/me` (protected)
-- `POST /api/v1/licenses/activate` (protected, enterprise license key)
-- `POST /api/v1/licenses/revenuecat/sync` (protected, RevenueCat snapshot sync)
-- `GET /api/v1/licenses/me` (protected, unified license state for app)
-- `GET /api/v1/health`
-- `GET /api/v1/health/ready`
+1. **Pro needs an account.** Buying, restoring and opening checkout all require a signed-in HealthAge account (`purchaseAuth.ts`, `usePurchaseGate`). A guest is sent to sign in, and returns to the Purchase screen afterwards without anything being charged.
+2. **Buy.** RevenueCat is logged in as the account's id (`ensureRevenueCatIdentity`), then the store sheet opens.
+3. **Confirm with the backend** (`confirmSubscriptionWithBackend`, `purchaseConfirmation.ts`):
 
-## Tables
-- `users`
-- `email_verifications`
-- `licenses`
-- `license_activations`
-- `revenuecat_subscriptions`
+   ```
+   POST /api/v1/entitlements/revenuecat/sync        Authorization: Bearer <access token>
+   { "action": "purchase" | "restore" | "status_check" }
+   ```
 
-## RevenueCat Sync Route
-- Method: `POST`
-- Path: `/api/v1/licenses/revenuecat/sync`
-- Platform allowed: `ios | android | macos`
-- Entitlement allowed: `pro`
-- `appUserId` mismatch is ignored/overridden with JWT user
+   Nothing else is sent. The backend verifies the account with RevenueCat and answers with the account's access.
+4. **Show Pro only when the backend says so** (`refreshSubscription` reads `GET /entitlements/me`).
 
-Set app env:
-- `EXPO_PUBLIC_REVENUECAT_SYNC_PATH=/licenses/revenuecat/sync`
+Buying, Restore Purchases, *Check again* and *Refresh status* all use the same function; they differ only in `action`.
 
-## Request Body
-```json
-{
-  "appUserId": "user_123",
-  "platform": "ios",
-  "entitlementId": "pro",
-  "isActive": true,
-  "autoRenewing": true,
-  "expiryDate": "2027-03-22T00:00:00.000Z",
-  "productId": "com.wtt.healthage.pro.yearly",
-  "transactionId": "1000001234567890",
-  "originalTransactionId": "1000001234567000",
-  "customerInfo": {
-    "originalAppUserId": "user_123",
-    "activeSubscriptions": ["com.wtt.healthage.pro.yearly"],
-    "latestExpirationDate": "2027-03-22T00:00:00.000Z",
-    "entitlementsActive": ["pro"]
-  }
-}
-```
+## What the person sees
 
-## Response
-Return 200 with updated license snapshot:
-```json
-{
-  "ok": true,
-  "data": {
-    "isLicensed": true,
-    "expiresAt": "2027-03-22T00:00:00.000Z"
-  }
-}
-```
+| Backend answer | App |
+| --- | --- |
+| confirmed | Pro unlocked |
+| not yet (RevenueCat is catching up, or the backend is briefly unreachable) | "Confirming your subscription…", retried for ~20 s, then "Purchase completed. Your payment went through; you don't need to pay again" with **Check again**. Never "purchase failed". |
+| `verification.result = claim_required` | a subscription from this device is not linked to any account: **Restore Purchases** while signed in attaches it |
+| `409` | "This subscription is already linked to another account" |
+| the store is still settling the payment (Ask to Buy) | "Waiting for approval from the store" |
 
-## Validation Rules
-- Reject unauthenticated requests (`401`).
-- Ignore/override mismatched `appUserId` from body; trust user from JWT.
-- Validate `platform` in `ios|android|macos`.
-- Validate `entitlementId` against allowed entitlements (for now: `pro`).
-- Parse `expiryDate` as nullable ISO date.
+## Environment
 
-## Merge Logic (recommended)
-1. Load current license row for authenticated user.
-2. Map incoming entitlement/product to your plan (`$49/year` annual).
-3. Update fields:
-   - `is_active = isActive`
-   - `auto_renewing = autoRenewing`
-   - `expires_at = expiryDate`
-   - store `product_id`, `transaction_id`, `original_transaction_id`
-   - `last_source = 'revenuecat_client_sync'`
-4. Return normalized payload compatible with app’s `/licenses/me` parser (`isLicensed`, `expiresAt`).
+`EXPO_PUBLIC_ENTITLEMENT_REVENUECAT_SYNC_PATH` (default `/entitlements/revenuecat/sync`), `EXPO_PUBLIC_ENTITLEMENT_STATUS_PATH` (default `/entitlements/me`) and `EXPO_PUBLIC_REVENUECAT_ENTITLEMENT_ID` (must equal the backend's `REVENUECAT_ENTITLEMENT_ID`, default `pro`).
 
-## Minimal Express Example
-```ts
-import type { Request, Response } from "express";
-import express from "express";
-
-const app = express();
-app.use(express.json());
-
-app.post("/api/v1/licenses/revenuecat/sync", requireAuth, async (req: Request, res: Response) => {
-  const userId = req.user.id; // from JWT middleware
-
-  const {
-    platform,
-    entitlementId,
-    isActive,
-    autoRenewing,
-    expiryDate,
-    productId,
-    transactionId,
-    originalTransactionId,
-  } = req.body ?? {};
-
-  if (!["ios", "android", "macos"].includes(platform)) {
-    return res.status(400).json({ message: "Invalid platform" });
-  }
-
-  if (entitlementId !== "pro") {
-    return res.status(400).json({ message: "Unsupported entitlementId" });
-  }
-
-  const expiresAt = expiryDate ? new Date(expiryDate) : null;
-  if (expiryDate && Number.isNaN(expiresAt?.getTime())) {
-    return res.status(400).json({ message: "Invalid expiryDate" });
-  }
-
-  const updated = await db.license.upsertByUserId(userId, {
-    isActive: Boolean(isActive),
-    autoRenewing: Boolean(autoRenewing),
-    expiresAt,
-    productId: productId ?? null,
-    transactionId: transactionId ?? null,
-    originalTransactionId: originalTransactionId ?? null,
-    source: "revenuecat_client_sync",
-  });
-
-  return res.json({
-    ok: true,
-    data: {
-      isLicensed: Boolean(updated.isActive),
-      expiresAt: updated.expiresAt ? updated.expiresAt.toISOString() : null,
-    },
-  });
-});
-```
-
-## Webhook Recommendation (important)
-Keep this route, but also configure RevenueCat server webhooks to your backend for authoritative reconciliation and retries. Webhook events should update the same license table used by `/licenses/me`.
-
-## Current Support Matrix
-- RevenueCat: Yes (`ios`, `android`, `macos`)
-- Enterprise license key: Yes
-- Stripe (web/windows/mac installer): Not yet
+The app holds only RevenueCat's **public** SDK key. The secret key and the webhook secret exist only on the server.

@@ -16,6 +16,7 @@ const HISTORY_RECOVERY_SCAN_CHANNEL = "healthage:history-recovery:scan";
 const HISTORY_RECOVERY_FETCH_CHANNEL = "healthage:history-recovery:fetch";
 const HISTORY_RECOVERY_MARK_IMPORTED_CHANNEL = "healthage:history-recovery:mark-imported";
 const APP_INFO_CHANNEL = "healthage:app-info:get";
+const BILLING_OPEN_CHANNEL = "healthage:billing:open";
 
 // Recovery arguments are reduced to plain strings / an integer before they cross the bridge; the
 // main process validates them again and decides eligibility itself.
@@ -61,6 +62,13 @@ contextBridge.exposeInMainWorld("healthAgeDesktop", {
   // (see electron/appInfo.cjs). Read-only and takes no arguments.
   app: {
     getInfo: () => ipcRenderer.invoke(APP_INFO_CHANNEL),
+  },
+  // Opens the Stripe page the backend returned (Checkout to subscribe, the billing portal to
+  // manage) in the user's default browser. Only the URL crosses the bridge, reduced to a string;
+  // the main process accepts nothing but a Stripe URL of that kind (electron/billing.cjs).
+  billing: {
+    openCheckout: (url) => ipcRenderer.invoke(BILLING_OPEN_CHANNEL, { kind: "checkout", url: asString(url) }),
+    openPortal: (url) => ipcRenderer.invoke(BILLING_OPEN_CHANNEL, { kind: "portal", url: asString(url) }),
   },
   // History saved by earlier desktop versions (see electron/historyRecovery.cjs). `summary` and
   // `status` only ever return counts/progress; the records come back from `fetch`, and only after

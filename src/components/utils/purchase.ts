@@ -8,8 +8,10 @@ import {
   assertPurchaseIdentity,
   type PurchaseIdentity,
 } from "./purchaseAuth";
+import { confirmWithBackend, type ConfirmAction, type ConfirmationOutcome } from "./purchaseConfirmation";
 
 export type { PurchaseIdentity } from "./purchaseAuth";
+export type { ConfirmationOutcome } from "./purchaseConfirmation";
 
 const SUB_STATUS_STORAGE_KEY = "sub_status";
 const ENTITLEMENT_STATUS_PATH =
@@ -442,38 +444,6 @@ const statusFromCustomerInfo = (
   };
 };
 
-const getTransactionIds = (
-  info: CustomerInfo | null,
-  entitlement: any
-): { transactionId: string | null; originalTransactionId: string | null } => {
-  const latestTransactionId =
-    entitlement?.latestPurchaseIdentifier ??
-    entitlement?.latestTransactionIdentifier ??
-    entitlement?.transactionIdentifier ??
-    (info as any)?.latestTransaction?.transactionIdentifier ??
-    null;
-
-  const originalTransactionId =
-    entitlement?.originalTransactionIdentifier ??
-    (info as any)?.latestTransaction?.originalTransactionIdentifier ??
-    null;
-
-  const normalizedTransactionId =
-    typeof latestTransactionId === "string" && latestTransactionId.trim()
-      ? latestTransactionId.trim()
-      : typeof originalTransactionId === "string" && originalTransactionId.trim()
-        ? originalTransactionId.trim()
-        : null;
-
-  return {
-    transactionId: normalizedTransactionId,
-    originalTransactionId:
-      typeof originalTransactionId === "string" && originalTransactionId.trim()
-        ? originalTransactionId.trim()
-        : normalizedTransactionId,
-  };
-};
-
 export const isPurchaseCancelledError = (error: unknown): boolean => {
   if (!error || typeof error !== "object") {
     return false;
@@ -485,6 +455,29 @@ export const isPurchaseCancelledError = (error: unknown): boolean => {
     candidate.code === "PURCHASE_CANCELLED" ||
     candidate.code === "1"
   );
+};
+
+const purchaseErrorCodes = (error: unknown): { code: string; readable: string } => {
+  const candidate = (error ?? {}) as { code?: unknown; userInfo?: { readableErrorCode?: unknown } };
+  return {
+    code: String(candidate.code ?? ""),
+    readable: String(candidate.userInfo?.readableErrorCode ?? ""),
+  };
+};
+
+/**
+ * The store accepted the order but payment is not final yet (Ask to Buy approval, a bank or carrier that settles later).
+ * The person has not been refused: nothing has failed, and access follows once the store completes it.
+ */
+export const isPurchasePendingError = (error: unknown): boolean => {
+  const { code, readable } = purchaseErrorCodes(error);
+  return code === "20" || readable === "PAYMENT_PENDING_ERROR" || code === "PAYMENT_PENDING_ERROR";
+};
+
+/** This store account already owns the subscription. Buying again would charge twice; confirming it is the right move. */
+export const isPurchaseAlreadyOwnedError = (error: unknown): boolean => {
+  const { code, readable } = purchaseErrorCodes(error);
+  return code === "6" || readable === "PRODUCT_ALREADY_PURCHASED_ERROR" || code === "PRODUCT_ALREADY_PURCHASED_ERROR";
 };
 
 export const initIAP = async (): Promise<void> => {
@@ -649,10 +642,16 @@ export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus
       individual?: SubscriptionStatus["individual"];
     };
 
+    const cachedExpiry = parsed.expiryDate ? new Date(parsed.expiryDate) : null;
+    // A remembered "Pro" is only good until the end date the backend gave with it: offline, it must never
+    // keep Pro forever, and it must not be dropped before that date just because the server is unreachable.
+    const cachedStillValid =
+      Boolean(parsed.isValid) && (!cachedExpiry || Number.isNaN(cachedExpiry.getTime()) || cachedExpiry.getTime() > Date.now());
+
     return {
-      isValid: Boolean(parsed.isValid),
+      isValid: cachedStillValid,
       autoRenewing: Boolean(parsed.autoRenewing),
-      expiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null,
+      expiryDate: cachedExpiry,
       source: parsed.source ?? null,
       provider: parsed.provider ?? null,
       providerStatus: parsed.providerStatus ?? null,
@@ -874,15 +873,18 @@ export const purchaseSubscription = async (
 
   try {
     const { customerInfo } = await Purchases.purchasePackage(pkg);
+    // From here the store HAS charged the customer. Whatever the SDK's answer looks like, this must not throw: a
+    // "purchase failed" message for a payment that went through is how people end up paying twice. What the SDK reports
+    // is only a hint; whether Pro is on is decided by the backend (confirmSubscriptionWithBackend).
     const status = statusFromCustomerInfo(customerInfo, getRevenueCatConfig().entitlementId);
     if (!status) {
-      logStoreError("purchase", "Purchase completed but status could not be determined.");
-      throw new Error(USER_FACING_SUBSCRIPTION_ERROR);
+      logStoreError("purchase", "Purchase completed but the store status could not be read; the backend will confirm it.");
     }
 
-    return status;
+    return status ?? { isValid: false, autoRenewing: false, expiryDate: null };
   } catch (error) {
-    if (isPurchaseCancelledError(error)) {
+    // Not failures: the person backed out, the store is still settling the payment, or they already own it.
+    if (isPurchaseCancelledError(error) || isPurchasePendingError(error) || isPurchaseAlreadyOwnedError(error)) {
       throw error;
     }
 
@@ -921,9 +923,39 @@ export const restorePurchases = async (
   }
 };
 
+/**
+ * Asks the backend to verify the signed-in account's store subscription with RevenueCat and returns the raw answer.
+ *
+ * Only the ACTION is sent: what the person just did (bought / restored / the app is checking). Identity is the access
+ * token. What this device believes about the purchase (active?, expiry?, transaction ids, a user id) is deliberately not
+ * sent, so there is nothing for a modified app to forge, and nothing here that can fail because the SDK did not hand
+ * over a transaction id.
+ */
+const postBackendSync = async (accessToken: string, action: ConfirmAction): Promise<unknown> => {
+  const config = getRevenueCatConfig();
+  return apiRequest<unknown>(
+    config.syncPath,
+    {
+      method: "POST",
+      body: JSON.stringify({ action, platform: Platform.OS }),
+    },
+    accessToken
+  );
+};
+
+/** Why a store-subscription sync cannot run here at all (web, no store billing, no API, no sync path). */
+const syncUnavailableReason = (): string | null => {
+  if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) return "not a native store build";
+  if (!getApiRoot()) return "API base URL is not configured";
+  const configError = getRevenueCatConfigurationError();
+  if (configError) return configError;
+  if (!getRevenueCatConfig().syncPath) return "EXPO_PUBLIC_ENTITLEMENT_REVENUECAT_SYNC_PATH is not configured";
+  return null;
+};
+
 export const syncRevenueCatStatusToBackend = async (
   accessToken: string,
-  appUserId?: string | null,
+  _appUserId?: string | null,
   action: RevenueCatSyncAction = "status_check"
 ): Promise<SubscriptionStatus | null> => {
   if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
@@ -939,96 +971,72 @@ export const syncRevenueCatStatusToBackend = async (
     return null;
   }
 
-  if (!getApiRoot()) {
-    return null;
-  }
-
-  const configError = getRevenueCatConfigurationError();
-  if (configError) {
-    console.warn(`Skipping RevenueCat backend sync: ${configError}`);
-    return null;
-  }
-
-  const config = getRevenueCatConfig();
-  if (!config.syncPath) {
-    console.warn("Skipping RevenueCat backend sync: EXPO_PUBLIC_ENTITLEMENT_REVENUECAT_SYNC_PATH is not configured.");
-    return null;
-  }
-
-  await initIAP();
-  const Purchases = getPurchases();
-  if (!Purchases) {
+  const unavailable = syncUnavailableReason();
+  if (unavailable) {
+    console.warn(`Skipping RevenueCat backend sync: ${unavailable}`);
     return null;
   }
 
   try {
-    const info = await Purchases.getCustomerInfo();
-    const entitlement = (info as any)?.entitlements?.active?.[config.entitlementId] ?? null;
-    const status = statusFromCustomerInfo(info, config.entitlementId);
-    const activeSubscriptions = Array.isArray((info as any)?.activeSubscriptions)
-      ? ((info as any).activeSubscriptions as unknown[])
-      : [];
-    const productId =
-      String(entitlement?.productIdentifier ?? "").trim() ||
-      (typeof activeSubscriptions[0] === "string" ? activeSubscriptions[0] : "") ||
-      null;
-    const transactionIds = getTransactionIds(info, entitlement);
-    if (!transactionIds.transactionId || !transactionIds.originalTransactionId) {
-      const message =
-        "RevenueCat did not provide transaction identifiers, so the store purchase was not synced to the backend.";
-      if (action === "status_check") {
-        console.warn(message);
-        return null;
-      }
-      throw new Error(message);
-    }
-
-    const originalAppUserId =
-      typeof (info as any)?.originalAppUserId === "string"
-        ? (info as any).originalAppUserId
-        : null;
-
-    const payload = {
-      appUserId: appUserId?.trim() ? appUserId.trim() : null,
-      platform: Platform.OS,
-      action,
-      entitlementId: config.entitlementId,
-      isActive: Boolean(status?.isValid),
-      autoRenewing: Boolean(status?.autoRenewing),
-      expiryDate: status?.expiryDate ? status.expiryDate.toISOString() : null,
-      productId,
-      transactionId: transactionIds.transactionId,
-      originalTransactionId: transactionIds.originalTransactionId,
-      customerInfo: {
-        originalAppUserId,
-        activeSubscriptions,
-        latestExpirationDate:
-          typeof (info as any)?.latestExpirationDate === "string"
-            ? (info as any).latestExpirationDate
-            : null,
-        entitlementsActive: Object.keys((info as any)?.entitlements?.active ?? {}),
-      },
-    };
-
-    const response = await apiRequest<unknown>(
-      config.syncPath,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-      accessToken
-    );
-
+    const response = await postBackendSync(accessToken, action);
     const backendStatus = normalizeBackendStatus(response);
     if (backendStatus) {
       await cacheSubscriptionStatus(backendStatus);
     }
-
     return backendStatus;
   } catch (error) {
     console.warn("RevenueCat backend sync failed:", error);
     throw error;
   }
+};
+
+export type SubscriptionConfirmation = {
+  outcome: ConfirmationOutcome;
+  /** The access state the backend returned (only when it confirmed). */
+  status: SubscriptionStatus | null;
+};
+
+/**
+ * The ONE path by which this app learns that a store purchase gives Pro. Buying, Restore Purchases and Refresh status all
+ * call it (with different actions), so they cannot disagree. It waits for the backend's verification when a purchase has
+ * just been made, and never reports "failed" for a purchase the store has already charged: the answer is confirmed,
+ * pending (keep checking; do not pay again), claim_required, owned_by_another or no_purchase.
+ *
+ * Throws PurchaseAuthRequiredError when there is no signed-in account (a purchase or restore must never go unreported),
+ * and an ApiError for a rejected session.
+ */
+export const confirmSubscriptionWithBackend = async (
+  accessToken: string,
+  action: ConfirmAction,
+  onWaiting?: () => void
+): Promise<SubscriptionConfirmation> => {
+  if (!accessToken) {
+    throw new PurchaseAuthRequiredError();
+  }
+  if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
+    return { outcome: { kind: "no_purchase" }, status: null };
+  }
+
+  const unavailable = syncUnavailableReason();
+  if (unavailable) {
+    console.warn(`Cannot confirm with the backend: ${unavailable}`);
+    return { outcome: { kind: "pending" }, status: null };
+  }
+
+  const outcome = await confirmWithBackend({
+    action,
+    sync: () => postBackendSync(accessToken, action),
+    onWaiting,
+  });
+
+  const status =
+    outcome.kind === "confirmed" || outcome.kind === "claim_required"
+      ? normalizeBackendStatus(outcome.payload)
+      : null;
+  if (outcome.kind === "confirmed" && status) {
+    await cacheSubscriptionStatus(status);
+  }
+  return { outcome, status: outcome.kind === "confirmed" ? status : null };
 };
 
 export const cancelSubscription = async (): Promise<void> => {
