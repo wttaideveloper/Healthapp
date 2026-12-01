@@ -33,6 +33,10 @@ import { isValidName } from "../components/utils/validation";
 import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/rtl";
 import { type ValidationError } from "../components/utils/localizedValidation";
 import { useResponsiveLayout } from "../components/utils/layout";
+import {
+  discardAssessmentDraft,
+  useAssessmentDraftField,
+} from "../components/utils/assessmentDraft";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type HealthAgeTestProps = DrawerScreenProps<DrawerParamList, "healthAgeTest">;
@@ -89,37 +93,41 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   const [habitScore, setHabitScore] = React.useState("8");
   const [healthAge, setHealthAge] = React.useState<number | null>(null);
 
-  const [step, setStep] = React.useState(1);
-  const [value, setValue] = React.useState({
-    name: "",
-    age: "",
-    gender: "",
-    height_Ft: "",
-    height_In: "",
-    height_Cm: "",
-    weight_Kg: "",
-    weight_Lb: "",
-    weight_Lb_points: "",
-    weight_Kg_points: "",
-    waist_Circumference_In: "32",
-    waist_Circumference_In_points: "",
-    waist_Circumference_Cm: "",
-    waist_Circumference_Cm_points: "",
-    blood_pressure_sys: "",
-    blood_pressure_dia: "",
-    blood_glucose_mg: "",
-    blood_glucose_mmol: "",
-    blood_glucose_mmol_points: "",
-  });
-  const [popup, setPopup] = React.useState(true);
+  // The current question and every entered value live in the assessment draft for this form's
+  // route, not in this component: resizing the window across the desktop/mobile shell breakpoint
+  // remounts this screen, which used to reset it to the first question with every field empty.
+  // The route key survives that remount, so the form reads its answers back. Initial values are in
+  // assessmentDraft.ts (unchanged from the useState defaults that used to be here).
+  const draftKey = route.key;
+  const [step, setStep] = useAssessmentDraftField(draftKey, "step");
+  const [value, setValue] = useAssessmentDraftField(draftKey, "value");
+  const [popup, setPopup] = useAssessmentDraftField(draftKey, "popup");
   const [stepError, setStepError] = React.useState<ValidationError | null>(null);
-  const [selectedAge, setSelectedAge] = React.useState("");
-  const [selectedHeightUnit, setSelectedHeightUnit] = React.useState("ft in");
-  const [selectedWeightUnit, setSelectedWeightUnit] = React.useState("Lb");
-  const [selectedWaistUnit, setSelectedWaistUnit] = React.useState("In");
-  const [selectedGlucoseUnit, setSelectedGlucoseUnit] = React.useState("mg/dL");
-  const [switchValue, setSwitchValue] = React.useState("fasting");
+  const [selectedAge, setSelectedAge] = useAssessmentDraftField(draftKey, "selectedAge");
+  const [selectedHeightUnit, setSelectedHeightUnit] = useAssessmentDraftField(draftKey, "selectedHeightUnit");
+  const [selectedWeightUnit, setSelectedWeightUnit] = useAssessmentDraftField(draftKey, "selectedWeightUnit");
+  const [selectedWaistUnit, setSelectedWaistUnit] = useAssessmentDraftField(draftKey, "selectedWaistUnit");
+  const [selectedGlucoseUnit, setSelectedGlucoseUnit] = useAssessmentDraftField(draftKey, "selectedGlucoseUnit");
+  const [switchValue, setSwitchValue] = useAssessmentDraftField(draftKey, "switchValue");
   const [pickerRefreshKey, setPickerRefreshKey] = React.useState(0);
+
+  // Leaving the form for good removes its route (popping back to an earlier screen, browser Back,
+  // a navigation reset), and its answers go with it, just as they did when they were this
+  // component's own state. A resize remount removes nothing, so the draft survives it. The draft is
+  // dropped on unmount rather than in beforeRemove itself so the form never blanks while it is
+  // still on screen leaving.
+  React.useEffect(() => {
+    let routeRemoved = false;
+    const unsubscribe = navigation.addListener("beforeRemove", () => {
+      routeRemoved = true;
+    });
+    return () => {
+      unsubscribe();
+      if (routeRemoved) {
+        discardAssessmentDraft(draftKey);
+      }
+    };
+  }, [navigation, draftKey]);
   const restoredFromQuestionsRef = React.useRef(false);
 
   const refreshPickersFromInput = () => {

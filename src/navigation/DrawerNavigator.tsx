@@ -653,11 +653,66 @@ const WebReportScreen = wrap(ReportScreen as any);
 const WebGroupDetailsScreen = wrap(GroupDetailsScreen as any);
 const WebFilterScreen = wrap(FilterScreen as any);
 
-const WebNavigator: React.FC = () => {
+// Minimal view of the nested navigation state that DrawerNavigator receives on route.state.
+type NestedNavigationState = {
+  index?: number;
+  routes: { name: string; key?: string; params?: object; state?: NestedNavigationState }[];
+};
+
+/** The assessment form (healthAgeTest) route to reopen in the desktop shell. */
+type AssessmentRouteToReopen = { key: string; params?: object };
+
+/**
+ * The assessment form, when it is the screen open inside the mobile shell's drawer.
+ *
+ * When the window grows from the mobile shell into the desktop shell, the desktop stack takes over
+ * the mobile Stack's state but keeps only the routes it also has. The drawer lives inside the
+ * mobile Stack's "Drawer" route, which the desktop stack does not have, so a form opened there was
+ * dropped and the user landed on Home. Returning the form's route key and params lets the desktop
+ * shell reopen that same form, and the same key lets the form find its in-progress answers again
+ * (utils/assessmentDraft.ts). The opposite direction needs no help: the mobile Stack also has a
+ * healthAgeTest route, so it keeps the desktop form's route (same key) by itself.
+ */
+const findAssessmentInDrawer = (
+  state: NestedNavigationState | undefined
+): AssessmentRouteToReopen | null => {
+  if (!state?.routes?.length) return null;
+  // A stack's focused route is its last one when the state has no index yet.
+  const focused = state.routes[state.index ?? state.routes.length - 1];
+  if (focused?.name !== "Drawer") return null;
+
+  const drawer = focused.state;
+  if (!drawer || typeof drawer.index !== "number") return null;
+
+  const form = drawer.routes[drawer.index];
+  return form?.name === "healthAgeTest" && form.key
+    ? { key: form.key, params: form.params }
+    : null;
+};
+
+const WebNavigator: React.FC<{ reopenAssessment?: AssessmentRouteToReopen | null }> = ({
+  reopenAssessment,
+}) => {
   const { isSubscribed } = useSubscription();
   const hasPremium = Boolean(isSubscribed);
   const [showUpgradeModal, setShowUpgradeModal] = React.useState(false);
   const navRef = React.useRef<any>(null);
+
+  // Reopen the assessment form that was open in the mobile shell when the window grew into this
+  // shell (see findAssessmentInDrawer). Mount-only on purpose: this navigator is mounted afresh on
+  // every switch into the desktop shell. navRef holds a navigation object of this stack by now
+  // (screenOptions runs while the stack renders), so the reset is handled by this stack itself.
+  React.useEffect(() => {
+    if (!reopenAssessment) return;
+    navRef.current?.reset({
+      index: 1,
+      routes: [
+        { name: "Main" },
+        { name: "healthAgeTest", key: reopenAssessment.key, params: reopenAssessment.params },
+      ],
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <>
@@ -1046,7 +1101,7 @@ const DrawerScreens: React.FC = () => {
     </Drawer.Navigator>
   );
 };
-const DrawerNavigator: React.FC = () => {
+const DrawerNavigator: React.FC<{ route?: { state?: NestedNavigationState } }> = ({ route }) => {
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   // Hysteresis (900 to enter, 860 to leave) so dragging a window edge across the breakpoint does
@@ -1071,8 +1126,22 @@ const DrawerNavigator: React.FC = () => {
   // hardened to avoid DOM-only assumptions so they render correctly as native
   // Mac Catalyst views, not just in a browser). iPhone, iPad, Android, and any
   // narrow window (including a resized Mac window) keep the existing mobile shell.
-  if (isWebDesktop || isMacDesktop) {
-    return <WebNavigator />;
+  const showDesktopShell = isWebDesktop || isMacDesktop;
+
+  // Captured on the render that switches from the mobile shell to the desktop shell: route.state
+  // still describes the mobile shell at that point, and that shell is about to be unmounted.
+  const shownShell = React.useRef<boolean | null>(null);
+  const assessmentToReopen = React.useRef<AssessmentRouteToReopen | null>(null);
+  if (shownShell.current !== showDesktopShell) {
+    assessmentToReopen.current =
+      shownShell.current === false && showDesktopShell
+        ? findAssessmentInDrawer(route?.state)
+        : null;
+    shownShell.current = showDesktopShell;
+  }
+
+  if (showDesktopShell) {
+    return <WebNavigator reopenAssessment={assessmentToReopen.current} />;
   }
 
   return (
