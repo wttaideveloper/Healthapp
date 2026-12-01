@@ -80,9 +80,12 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
             }
         }
 
-        // Direct RevenueCat fallback is only for signed-out/native debugging on iOS/Android.
-        // Signed-in users on those platforms unlock from backend ownership to avoid sharing
-        // Apple-ID purchases across accounts. Mac App Store must instead gate Pro on the
+        // Direct RevenueCat fallback is only for signed-out users on iOS/Android. It can no longer be
+        // created by a new purchase (buying, restoring and checkout all require a signed-in account,
+        // see purchaseAuth.ts); it only reads an entitlement that a guest already holds from an
+        // earlier anonymous purchase, so that someone who paid keeps what they paid for. Signed-in
+        // users on those platforms unlock from backend ownership to avoid sharing Apple-ID
+        // purchases across accounts. Mac App Store must instead gate Pro on the
         // StoreKit/RevenueCat `pro` entitlement, including for signed-in users.
         const storeIapRequired = mustUseAppStoreIapForPro();
         let revenueCat: SubscriptionStatus | null = null;

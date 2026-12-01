@@ -40,6 +40,8 @@ import { isMacCatalyst } from "../components/utils/platform";
 import { SELECTABLE_LANGUAGES } from "../components/utils/languages";
 import { CommonActions } from "@react-navigation/native";
 import { pruneRouteDrafts } from "../components/utils/screenDraft";
+import { usePurchaseGate } from "../components/utils/purchaseGate";
+import { clearPurchaseReturn, consumePurchaseReturn } from "../components/utils/purchaseAuth";
 import { notify } from "../components/utils/notify";
 import {
   desktopStateFromMobile,
@@ -261,9 +263,11 @@ export type StackParamList = {
 };
 const HeaderRight = ({ navigation }) => {
   const { isSubscribed } = useSubscription();
+  // A guest tapping Upgrade is taken through sign-in first (Pro belongs to a HealthAge account).
+  const { requireAccount } = usePurchaseGate(navigation);
 
   return isSubscribed ? null : (
-    <TouchableOpacity onPress={() => navigation.navigate("Purchase")}>
+    <TouchableOpacity onPress={() => { void requireAccount(() => navigation.navigate("Purchase")); }}>
           <LinearGradient
             colors={["#FDE182", "#F6F3EC", "#CCA02D"]}
             start={{ x: 0, y: 0 }}
@@ -326,6 +330,7 @@ const WebShellHeader: React.FC<{
 }> = ({ navigation, hasPremium, onRequireUpgrade }) => {
   const { t } = useTranslation();
   const { user, signOut, isAuthenticated } = useAuth();
+  const { requireAccount } = usePurchaseGate(navigation);
   // Below ~1040px the full-size header needs more than the window offers (the desktop shell starts at
   // 900px), which pushed "Upgrade" past the edge and caused horizontal scrolling. Tighten spacing instead.
   const { width: windowWidth } = useWindowDimensions();
@@ -627,7 +632,10 @@ const WebShellHeader: React.FC<{
           </View>
 
           {!hasPremium ? (
-            <TouchableOpacity style={webStyles.upgradeBtn} onPress={() => goRoot("Purchase")}>
+            <TouchableOpacity
+              style={webStyles.upgradeBtn}
+              onPress={() => { void requireAccount(() => goRoot("Purchase")); }}
+            >
               <Text style={webStyles.upgradeText}>{t("UpgradeTo")}</Text>
               <Image source={icons.proSymbol} style={webStyles.upgradeProIcon} />
             </TouchableOpacity>
@@ -706,6 +714,26 @@ const WebFilterScreen = wrap(FilterScreen as any);
 const WebAccountScreen = wrap(AccountScreen as any);
 
 /**
+ * A guest who was sent to sign in (or create an account) to buy Pro is returned to the Purchase
+ * screen once signed in. The sign-in screens replace the whole app shell on success, so this runs
+ * when the new shell mounts signed in. It only OPENS the Purchase screen: nothing is purchased
+ * automatically, the person reviews the plan and chooses to upgrade. The remembered request is
+ * consumed once and expires (purchaseAuth.ts), so an unrelated later sign-in never lands here.
+ */
+const useResumePurchaseAfterSignIn = (
+  navRef: React.MutableRefObject<any>,
+  openPurchase: (navigation: any) => void
+) => {
+  const { isAuthenticated } = useAuth();
+  React.useEffect(() => {
+    if (isAuthenticated && consumePurchaseReturn() && navRef.current) {
+      openPurchase(navRef.current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+};
+
+/**
  * After a shell switch, put the newly mounted shell's stack where the user was (state built by
  * shellRoutes.ts). Mount-only on purpose: each shell's navigator is mounted afresh on every switch.
  * `navRef` holds a navigation object of that stack by then (its screenOptions run while it renders),
@@ -778,6 +806,9 @@ const WebNavigator: React.FC<{ restoreState?: ShellState | null }> = ({ restoreS
   const [showUpgradeModal, setShowUpgradeModal] = React.useState(false);
   const navRef = React.useRef<any>(null);
   useRestoreAfterShellSwitch(navRef, restoreState);
+  useResumePurchaseAfterSignIn(navRef, (navigation) =>
+    navigation.navigate("Purchase", undefined, { pop: true })
+  );
 
   return (
     <>
@@ -1170,7 +1201,10 @@ const DrawerScreens: React.FC = () => {
   );
 };
 type ShellScreenProps = {
-  navigation?: { getState?: () => ShellState | undefined };
+  navigation?: {
+    getState?: () => ShellState | undefined;
+    addListener?: (type: "focus", callback: () => void) => () => void;
+  };
   route?: { key?: string };
 };
 
@@ -1195,6 +1229,20 @@ const readShellState = (
 
 const DrawerNavigator: React.FC<ShellScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
+  // The app shell regaining focus while still signed out means the person left the sign-in screens
+  // without signing in: forget that they wanted to buy, so a later sign-in does not open Purchase.
+  const { isAuthenticated: shellIsAuthenticated } = useAuth();
+  const shellAuthenticatedRef = React.useRef(shellIsAuthenticated);
+  shellAuthenticatedRef.current = shellIsAuthenticated;
+  React.useEffect(
+    () =>
+      navigation?.addListener?.("focus", () => {
+        if (!shellAuthenticatedRef.current) {
+          clearPurchaseReturn();
+        }
+      }),
+    [navigation]
+  );
   const { width } = useWindowDimensions();
   // Hysteresis (900 to enter, 860 to leave) so dragging a window edge across the breakpoint does
   // not flip shells back and forth; every flip swaps the navigator and remounts the screens.
@@ -1253,6 +1301,11 @@ const DrawerNavigator: React.FC<ShellScreenProps> = ({ navigation, route }) => {
 const MobileNavigator: React.FC<{ restoreState?: ShellState | null }> = ({ restoreState }) => {
   const navRef = React.useRef<any>(null);
   useRestoreAfterShellSwitch(navRef, restoreState);
+  // Inside the drawer, like every other screen the menu opens (not the stack-level copy, which has
+  // no menu).
+  useResumePurchaseAfterSignIn(navRef, (navigation) =>
+    navigation.navigate("Drawer", { screen: "Purchase" })
+  );
 
   return (
     <Stack.Navigator

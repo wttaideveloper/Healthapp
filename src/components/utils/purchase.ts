@@ -3,6 +3,13 @@ import { Linking, Platform } from "react-native";
 import type { CustomerInfo, PurchasesPackage } from "react-native-purchases";
 import { apiRequest, getApiRoot } from "./api";
 import { isMacCatalyst } from "./platform";
+import {
+  PurchaseAuthRequiredError,
+  assertPurchaseIdentity,
+  type PurchaseIdentity,
+} from "./purchaseAuth";
+
+export type { PurchaseIdentity } from "./purchaseAuth";
 
 const SUB_STATUS_STORAGE_KEY = "sub_status";
 const ENTITLEMENT_STATUS_PATH =
@@ -71,6 +78,7 @@ type PurchasesModule = {
   logIn?: (appUserId: string) => Promise<{ customerInfo: CustomerInfo; created: boolean }>;
   logOut?: () => Promise<CustomerInfo>;
   isAnonymous?: () => Promise<boolean>;
+  getAppUserID?: () => Promise<string>;
 };
 
 export type SubscriptionStatus = {
@@ -567,6 +575,62 @@ export const syncRevenueCatUser = async (appUserId?: string | null): Promise<voi
   }
 };
 
+/** Shown when the store identity could not be tied to the signed-in account, so nothing was started. */
+export const ACCOUNT_VERIFICATION_ERROR =
+  "We couldn't confirm your account with the store, so nothing was started. Please check your connection and try again.";
+
+/**
+ * Makes RevenueCat's customer THE signed-in HealthAge user, or throws. Called before every store
+ * purchase and restore.
+ *
+ * RevenueCat starts every session as an anonymous customer ($RCAnonymousID) and only becomes the
+ * HealthAge user after logIn, which the subscription context performs in the background and whose
+ * failures it swallows. A purchase made while still anonymous (or while still attached to the
+ * previous user after a sign-out / account switch) is not linked to the HealthAge account, which is
+ * how people paid and received nothing. This does not rely on that background step: it reads the
+ * current customer, logs in when it differs, and re-checks before allowing the store to open.
+ */
+const ensureRevenueCatIdentity = async (userId: string): Promise<void> => {
+  const Purchases = getPurchases();
+  if (!Purchases || !Purchases.getAppUserID || !Purchases.logIn) {
+    logStoreError("identity", "RevenueCat identity APIs are unavailable.");
+    throw new Error(ACCOUNT_VERIFICATION_ERROR);
+  }
+
+  try {
+    if ((await Purchases.getAppUserID()) !== userId) {
+      await Purchases.logIn(userId);
+    }
+
+    const confirmedAppUserId = await Purchases.getAppUserID();
+    const anonymous = await Purchases.isAnonymous?.();
+    if (confirmedAppUserId !== userId || anonymous === true) {
+      logStoreError("identity", "RevenueCat customer does not match the signed-in user after logIn.");
+      throw new Error(ACCOUNT_VERIFICATION_ERROR);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === ACCOUNT_VERIFICATION_ERROR) {
+      throw error;
+    }
+    logStoreError("identity", error);
+    throw new Error(ACCOUNT_VERIFICATION_ERROR);
+  }
+};
+
+/**
+ * Public form of the identity step, for screens that read the store customer before purchasing
+ * (the "already subscribed on this Apple ID" check): they must read the SIGNED-IN user's RevenueCat
+ * customer, not an anonymous one or the previous user's. No-op where store purchases are not used.
+ */
+export const ensureRevenueCatCustomer = async (identity: PurchaseIdentity): Promise<void> => {
+  const { userId } = assertPurchaseIdentity(identity);
+  if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
+    return;
+  }
+  await initIAP();
+  await ensureRevenueCatIdentity(userId);
+};
+
 export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus> => {
   try {
     const cached = await AsyncStorage.getItem(SUB_STATUS_STORAGE_KEY);
@@ -775,8 +839,13 @@ export const resolvePreferredPackage = (
 
 export const purchaseSubscription = async (
   packages: PurchasesPackage[],
-  selectedPackageIdentifier?: string | null
+  selectedPackageIdentifier: string | null | undefined,
+  identity: PurchaseIdentity
 ): Promise<SubscriptionStatus> => {
+  // First, before anything else: no signed-in account, no purchase - even if a screen or callback
+  // forgot to check. The identity argument is required, so a caller that omits it is rejected too.
+  const { userId } = assertPurchaseIdentity(identity);
+
   if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
     throw new Error("Purchases are not supported on web.");
   }
@@ -800,6 +869,9 @@ export const purchaseSubscription = async (
     throw new Error(USER_FACING_SUBSCRIPTION_ERROR);
   }
 
+  // The store sheet must never open for an anonymous or wrong RevenueCat customer.
+  await ensureRevenueCatIdentity(userId);
+
   try {
     const { customerInfo } = await Purchases.purchasePackage(pkg);
     const status = statusFromCustomerInfo(customerInfo, getRevenueCatConfig().entitlementId);
@@ -819,7 +891,13 @@ export const purchaseSubscription = async (
   }
 };
 
-export const restorePurchases = async (): Promise<SubscriptionStatus | null> => {
+export const restorePurchases = async (
+  identity: PurchaseIdentity
+): Promise<SubscriptionStatus | null> => {
+  // Restoring re-attaches store purchases to the current RevenueCat customer, and the follow-up sync
+  // lets the backend claim them for the signed-in account. A guest must never do either.
+  const { userId } = assertPurchaseIdentity(identity);
+
   if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) return null;
 
   const configError = getRevenueCatConfigurationError();
@@ -831,6 +909,8 @@ export const restorePurchases = async (): Promise<SubscriptionStatus | null> => 
   await initIAP();
   const Purchases = getPurchases();
   if (!Purchases) return null;
+
+  await ensureRevenueCatIdentity(userId);
 
   try {
     const info = await Purchases.restorePurchases();
@@ -850,7 +930,16 @@ export const syncRevenueCatStatusToBackend = async (
     return null;
   }
 
-  if (!accessToken || !getApiRoot()) {
+  if (!accessToken) {
+    // A status check for a signed-out user has nothing to sync. A purchase or restore without an
+    // account must never be skipped quietly: that silence is what left paid purchases unassociated.
+    if (action !== "status_check") {
+      throw new PurchaseAuthRequiredError();
+    }
+    return null;
+  }
+
+  if (!getApiRoot()) {
     return null;
   }
 
@@ -954,7 +1043,11 @@ export const cancelSubscription = async (): Promise<void> => {
   await Linking.openURL(url);
 };
 
-export const startStripeCheckout = async (accessToken?: string | null): Promise<void> => {
+export const startStripeCheckout = async (identity: PurchaseIdentity): Promise<void> => {
+  // No checkout session for a guest: the backend builds it from the signed-in user, and the
+  // subscription that follows is tied to that user.
+  const { accessToken } = assertPurchaseIdentity(identity);
+
   // Hard block: never open Stripe/web checkout from App Store native builds (incl. Mac Catalyst IAP).
   assertStripeAllowedOnCurrentPlatform();
 
@@ -996,7 +1089,9 @@ export const startStripeCheckout = async (accessToken?: string | null): Promise<
   await Linking.openURL(url);
 };
 
-export const startStripePortal = async (accessToken?: string | null): Promise<void> => {
+export const startStripePortal = async (identity: PurchaseIdentity): Promise<void> => {
+  const { accessToken } = assertPurchaseIdentity(identity);
+
   // Hard block: never open Stripe portal from App Store native builds (incl. Mac Catalyst IAP).
   assertStripeAllowedOnCurrentPlatform();
 

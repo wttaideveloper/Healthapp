@@ -27,9 +27,12 @@ import {
   restorePurchases,
   syncRevenueCatStatusToBackend,
   logStoreError,
+  ACCOUNT_VERIFICATION_ERROR,
   USER_FACING_SUBSCRIPTION_ERROR,
 } from "./utils/purchase";
 import { startEnd, useDirection } from "./utils/rtl";
+import { usePurchaseGate } from "./utils/purchaseGate";
+import { isPurchaseAuthRequiredError } from "./utils/purchaseAuth";
 
 interface upgradeModalProps {
   visible: boolean;
@@ -87,6 +90,18 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
   const { width, height } = useWindowDimensions();
   const { user, accessToken } = useAuth();
   const { refreshSubscription } = useSubscription();
+  // Upgrading or restoring Pro needs a signed-in HealthAge account (a purchase made without one
+  // was never linked to any account). A guest gets "Sign in" here instead, and no Restore.
+  const { canPurchase, identity, goToSignIn } = usePurchaseGate();
+
+  const handleUpgradePress = () => {
+    if (canPurchase) {
+      navigationTo();
+      return;
+    }
+    onClose();
+    goToSignIn("SignIn");
+  };
 
   const [planPrice, setPlanPrice] = React.useState("$49/year");
   const [planName, setPlanName] = React.useState<string | null>(null);
@@ -128,31 +143,35 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
   }, [visible]);
 
   const canRestore =
-    Platform.OS !== "web" && isNativeStorePurchaseEnabled();
+    Platform.OS !== "web" && isNativeStorePurchaseEnabled() && canPurchase;
 
   const handleRestore = async () => {
     if (restoring) return;
+    if (!canPurchase) {
+      // Not reachable from the UI (the button is hidden for guests); refuses even if it were.
+      onClose();
+      goToSignIn("SignIn");
+      return;
+    }
     setRestoring(true);
     try {
       await initIAP();
-      const restoredStatus = await restorePurchases();
+      const restoredStatus = await restorePurchases(identity);
       if (!restoredStatus?.isValid) {
         Alert.alert(t("noPurchasesFound"), t("noPurchasesFoundDesc"));
         return;
       }
 
       let syncFailed = false;
-      if (accessToken) {
-        try {
-          await syncRevenueCatStatusToBackend(
-            accessToken,
-            user?.id ?? null,
-            "restore"
-          );
-        } catch (syncError) {
-          logStoreError("restoreModalSync", syncError);
-          syncFailed = true;
-        }
+      try {
+        await syncRevenueCatStatusToBackend(
+          identity.accessToken as string,
+          identity.userId ?? null,
+          "restore"
+        );
+      } catch (syncError) {
+        logStoreError("restoreModalSync", syncError);
+        syncFailed = true;
       }
       await refreshSubscription(true).catch((refreshError) =>
         logStoreError("restoreModalRefresh", refreshError)
@@ -167,8 +186,18 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
       Alert.alert(t("restoreComplete"), t("restoreCompleteDesc"));
       onClose();
     } catch (error) {
+      if (isPurchaseAuthRequiredError(error)) {
+        onClose();
+        goToSignIn("SignIn");
+        return;
+      }
       logStoreError("restoreModal", error);
-      Alert.alert(t("restoreFailed"), USER_FACING_SUBSCRIPTION_ERROR);
+      Alert.alert(
+        t("restoreFailed"),
+        error instanceof Error && error.message === ACCOUNT_VERIFICATION_ERROR
+          ? t("purchaseAccountCheckFailed")
+          : USER_FACING_SUBSCRIPTION_ERROR
+      );
     } finally {
       setRestoring(false);
     }
@@ -341,8 +370,12 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
                   <Text style={styles.autoRenewNotice}>{t("autoRenewTerms")}</Text>
                 </View>
 
+                {!canPurchase ? (
+                  <Text style={styles.autoRenewNotice}>{t("purchaseRequiresAccountDesc")}</Text>
+                ) : null}
+
                 <TouchableOpacity
-                  onPress={navigationTo}
+                  onPress={handleUpgradePress}
                   activeOpacity={0.85}
                   accessibilityRole="button"
                   style={[styles.upgradeBtnWrapper, focusRing("upgrade")]}
@@ -355,7 +388,7 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
                     style={styles.upgradeGradient}
                   >
                     <Text style={styles.upgradeBtnText}>
-                      {t("upgradeToPremium")}
+                      {canPurchase ? t("upgradeToPremium") : t("signIn")}
                     </Text>
                   </LinearGradient>
                 </TouchableOpacity>

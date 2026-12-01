@@ -22,6 +22,8 @@ import {
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
 import { useTranslation } from "react-i18next";
 import { PRO_FEATURE_KEYS } from "../components/proFeatures";
+import { usePurchaseGate } from "../components/utils/purchaseGate";
+import { isPurchaseAuthRequiredError } from "../components/utils/purchaseAuth";
 // This screen only runs on web/Electron, where Alert.alert shows nothing: messages go through
 // notify (window.alert) so sign-in prompts and checkout errors are actually seen.
 import { notify } from "../components/utils/notify";
@@ -41,6 +43,9 @@ const PurchaseScreenWeb: React.FC = () => {
         refreshSubscription,
     } = useSubscription();
     const { accessToken } = useAuth();
+    // Stripe checkout is created for, and the subscription tied to, the signed-in account. A guest
+    // gets the way to sign in instead (and the service refuses a guest too).
+    const { canPurchase, identity, goToSignIn } = usePurchaseGate();
 
     const [actionLoading, setActionLoading] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
@@ -186,11 +191,15 @@ const PurchaseScreenWeb: React.FC = () => {
     };
 
     const handleStripeSubscribe = async () => {
-        if (!accessToken) return notify(t("loginRequired"), t("pleaseSignInToUpgrade"));
+        if (!canPurchase) return goToSignIn();
         await runExclusive(async () => {
             try {
-                await startStripeCheckout(accessToken);
+                await startStripeCheckout(identity);
             } catch (e) {
+                if (isPurchaseAuthRequiredError(e)) {
+                    goToSignIn();
+                    return;
+                }
                 const message = e instanceof Error ? e.message : t("actionFailed");
                 notify(t("errorTitle"), message);
             }
@@ -198,7 +207,7 @@ const PurchaseScreenWeb: React.FC = () => {
     };
 
     const handleManageBilling = async () => {
-        if (!accessToken) return notify(t("loginRequired"), t("pleaseSignInToManageBilling"));
+        if (!canPurchase) return goToSignIn();
         await runExclusive(async () => {
             try {
                 if (subscriptionSource === "workspace") {
@@ -206,8 +215,12 @@ const PurchaseScreenWeb: React.FC = () => {
                     return;
                 }
 
-                await startStripePortal(accessToken);
+                await startStripePortal(identity);
             } catch (e) {
+                if (isPurchaseAuthRequiredError(e)) {
+                    goToSignIn();
+                    return;
+                }
                 const message = e instanceof Error ? e.message : t("actionFailed");
                 notify(t("errorTitle"), message);
             }
@@ -259,14 +272,37 @@ const PurchaseScreenWeb: React.FC = () => {
                 {/* Middle Column: Subscription (The "Action") */}
                 <View style={[styles.card, styles.highlightCard]}>
                     <Text style={styles.cardTitle}>{t("annualPlan")}</Text>
-                    <Text style={styles.price}>$49<Text style={styles.period}>{t("perYear")}</Text></Text>
+                    {canPurchase ? (
+                        <Text style={styles.price}>$49<Text style={styles.period}>{t("perYear")}</Text></Text>
+                    ) : null}
                     {notice ? (
                         <View style={styles.noticeBox}>
                             <Text style={styles.noticeText}>{notice}</Text>
                         </View>
                     ) : null}
 
-                    {isSubscribed ? (
+                    {!canPurchase ? (
+                        // Guest: no price, Subscribe or refresh - only the way to sign in. Pro is
+                        // bought by, and belongs to, a HealthAge account.
+                        <View style={styles.activeContainer}>
+                            <Text style={styles.activeText}>{t("signInRequired")}</Text>
+                            <Text style={styles.statusText}>{t("purchaseRequiresAccountDesc")}</Text>
+                            <TouchableOpacity
+                                style={styles.subscribeBtn}
+                                onPress={() => goToSignIn("SignIn")}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.subscribeBtnText}>{t("signIn")}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.refreshButton}
+                                onPress={() => goToSignIn("SignUp")}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.refreshLink}>{t("createAccount")}</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : isSubscribed ? (
                         <View style={styles.activeContainer}>
                             <Text style={styles.activeText}>
                                 {subscriptionSource === "workspace"

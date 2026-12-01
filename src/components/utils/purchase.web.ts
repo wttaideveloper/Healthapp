@@ -1,6 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Linking } from "react-native";
 import { apiRequest, getApiRoot } from "./api";
+import { assertPurchaseIdentity, type PurchaseIdentity } from "./purchaseAuth";
+
+export type { PurchaseIdentity } from "./purchaseAuth";
 
 const SUB_STATUS_STORAGE_KEY = "sub_status";
 const ENTITLEMENT_STATUS_PATH =
@@ -207,11 +210,17 @@ export const getSubscriptionSummaries = async (): Promise<RevenueCatPackageSumma
 
 export const resolvePreferredPackage = (): null => null;
 
-export const purchaseSubscription = async (): Promise<never> => {
+export const purchaseSubscription = async (
+  _packages?: unknown,
+  _selectedPackageIdentifier?: string | null,
+  identity?: PurchaseIdentity
+): Promise<never> => {
+  assertPurchaseIdentity(identity);
   throw new Error("Purchases are not supported on web.");
 };
 
-export const restorePurchases = async (): Promise<never> => {
+export const restorePurchases = async (identity?: PurchaseIdentity): Promise<never> => {
+  assertPurchaseIdentity(identity);
   throw new Error("Restore is not supported on web.");
 };
 
@@ -221,7 +230,10 @@ export const cancelSubscription = async (): Promise<void> => {
   throw new Error("Manage subscription is not supported on web.");
 };
 
-export const startStripeCheckout = async (accessToken?: string | null): Promise<void> => {
+export const startStripeCheckout = async (identity: PurchaseIdentity): Promise<void> => {
+  // No checkout session for a guest: the backend builds it from the signed-in user (its JWT), and
+  // the subscription that follows is tied to that user.
+  const { accessToken } = assertPurchaseIdentity(identity);
   const { successUrl, cancelUrl } = getStripeReturnUrls();
   const payload = await apiRequest<unknown>(STRIPE_CHECKOUT_PATH, {
     method: "POST",
@@ -246,7 +258,8 @@ export const startStripeCheckout = async (accessToken?: string | null): Promise<
   await Linking.openURL(url);
 };
 
-export const startStripePortal = async (accessToken?: string | null): Promise<void> => {
+export const startStripePortal = async (identity: PurchaseIdentity): Promise<void> => {
+  const { accessToken } = assertPurchaseIdentity(identity);
   const { returnUrl } = getStripeReturnUrls();
   const payload = await apiRequest<unknown>(STRIPE_PORTAL_PATH, {
     method: "POST",

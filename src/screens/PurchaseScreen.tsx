@@ -19,6 +19,7 @@ import { useSubscription } from "../context/subScriptionContext";
 import { useAuth } from "../context/authContext";
 import {
   cancelSubscription,
+  ensureRevenueCatCustomer,
   getRevenueCatConfigurationError,
   getRevenueCatTargetProductIds,
   getSubscriptions,
@@ -33,6 +34,7 @@ import {
   syncRevenueCatStatusToBackend,
   verifySubscriptionStatusBackend,
   verifySubscriptionStatusRevenueCat,
+  ACCOUNT_VERIFICATION_ERROR,
   USER_FACING_SUBSCRIPTION_ERROR,
   logStoreError,
   type RevenueCatPackageSummary,
@@ -40,6 +42,8 @@ import {
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from "../components/utils/legal";
 import { useTranslation } from "react-i18next";
 import { PRO_FEATURE_KEYS } from "../components/proFeatures";
+import { usePurchaseGate } from "../components/utils/purchaseGate";
+import { isPurchaseAuthRequiredError } from "../components/utils/purchaseAuth";
 
 const FALLBACK_PLAN_PRICE = "$49/year";
 const FALLBACK_PLAN_DESCRIPTION = "Annual Pro subscription";
@@ -68,6 +72,9 @@ const PurchaseScreen: React.FC = () => {
     refreshSubscription,
   } = useSubscription();
   const { accessToken, user } = useAuth();
+  // Pro is bought by a signed-in HealthAge account only. canPurchase/identity come from authContext;
+  // goToSignIn opens the existing sign-in screens and remembers to come back to this screen.
+  const { canPurchase, identity, goToSignIn } = usePurchaseGate();
 
   const [isLoading, setIsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -75,21 +82,6 @@ const PurchaseScreen: React.FC = () => {
   const [selectedPackageIdentifier, setSelectedPackageIdentifier] = useState<string | null>(null);
   const [storeError, setStoreError] = useState<string | null>(null);
   const [webNotice, setWebNotice] = useState<string | null>(null);
-
-  const rootNavigate = React.useCallback((routeName: string) => {
-    let rootNavigation: any = navigation;
-    while (rootNavigation?.getParent?.()) {
-      rootNavigation = rootNavigation.getParent();
-    }
-    rootNavigation?.navigate?.(routeName);
-  }, [navigation]);
-
-  const promptSignIn = React.useCallback((message: string) => {
-    Alert.alert(t("signInRequired"), message, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Sign in", onPress: () => rootNavigate("SignIn") },
-    ]);
-  }, [rootNavigate]);
 
   const openExternalUrl = React.useCallback(async (url: string) => {
     try {
@@ -211,7 +203,8 @@ const PurchaseScreen: React.FC = () => {
   }, [availablePlans, selectedPackageIdentifier]);
 
   const loadNativePlanOptions = React.useCallback(async () => {
-    if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
+    // A guest is not offered a plan, so the store is not even queried for one.
+    if (Platform.OS === "web" || !isNativeStorePurchaseEnabled() || !canPurchase) {
       setStoreError(null);
       setAvailablePlans([]);
       setSelectedPackageIdentifier(null);
@@ -262,7 +255,7 @@ const PurchaseScreen: React.FC = () => {
       setAvailablePlans([]);
       setSelectedPackageIdentifier(null);
     }
-  }, []);
+  }, [canPurchase]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -306,12 +299,12 @@ const PurchaseScreen: React.FC = () => {
   const handleSubscribe = async () => {
     if (actionLoading) return;
 
-    // Apple Guideline 5.1.1(v): an In-App Purchase that is not account-based must
-    // not require registration. Native store purchases therefore run anonymously
-    // through RevenueCat. Stripe (web) still needs a signed-in session because the
-    // backend creates the checkout against a user record.
-    if (!usesNativeStorePurchase && !accessToken) {
-      promptSignIn("Please sign in before starting a subscription.");
+    // A Pro purchase must belong to a signed-in HealthAge account on every platform. Purchases used
+    // to run anonymously through RevenueCat: the store charged the person, the backend never heard
+    // about it, and the account got no Pro access. A guest is sent to sign in instead; the purchase
+    // services refuse a guest as well.
+    if (!canPurchase) {
+      goToSignIn();
       return;
     }
 
@@ -323,20 +316,18 @@ const PurchaseScreen: React.FC = () => {
     setActionLoading(true);
     try {
       if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
-        await startStripeCheckout(accessToken);
+        await startStripeCheckout(identity);
         return;
       }
 
       await initIAP();
+      // Read the SIGNED-IN user's store customer (not an anonymous or previous user's).
+      await ensureRevenueCatCustomer(identity);
       const existingStoreStatus = await verifySubscriptionStatusRevenueCat();
       if (existingStoreStatus?.isValid) {
         await refreshSubscription(true);
-        // Anonymous buyers have no backend record to consult; the store
-        // entitlement alone already unlocks Pro.
-        const backendStatus = accessToken
-          ? await verifySubscriptionStatusBackend(accessToken)
-          : null;
-        if (backendStatus?.isValid || (!accessToken && existingStoreStatus.isValid)) {
+        const backendStatus = await verifySubscriptionStatusBackend(identity.accessToken as string);
+        if (backendStatus?.isValid) {
           Alert.alert(t("subscriptionActive"), t("subscriptionActiveDesc"));
           return;
         }
@@ -348,26 +339,24 @@ const PurchaseScreen: React.FC = () => {
         return;
       }
       const packages = await getSubscriptions();
-      await purchaseSubscription(packages, selectedPackageIdentifier);
-      // Only signed-in users have a backend entitlement to sync to. Anonymous
-      // purchases are carried by RevenueCat and picked up by refreshSubscription.
+      // purchaseSubscription logs RevenueCat in as this account before the store sheet opens, and
+      // refuses to continue if it cannot.
+      await purchaseSubscription(packages, selectedPackageIdentifier, identity);
       // The store charge has already succeeded here. If the backend cannot confirm it (for
       // example HTTP 503 REVENUECAT_VERIFICATION_UNAVAILABLE) Premium stays locked, and we say so
       // instead of reporting a failed purchase. "Refresh Status" is the retry path.
       let syncedStatus: Awaited<ReturnType<typeof syncRevenueCatStatusToBackend>> = null;
       let syncFailed = false;
-      if (accessToken) {
-        try {
-          syncedStatus = await syncRevenueCatStatusToBackend(accessToken, user?.id ?? null, "purchase");
-        } catch (syncError) {
-          logStoreError("subscribe-sync", syncError);
-          syncFailed = true;
-        }
+      try {
+        syncedStatus = await syncRevenueCatStatusToBackend(identity.accessToken as string, identity.userId ?? null, "purchase");
+      } catch (syncError) {
+        logStoreError("subscribe-sync", syncError);
+        syncFailed = true;
       }
       await refreshSubscription(true).catch((refreshError) => logStoreError("subscribe-refresh", refreshError));
       if (syncFailed) {
         Alert.alert(t("purchasePending"), t("purchasePendingDesc"));
-      } else if (syncedStatus?.isValid || !accessToken) {
+      } else if (syncedStatus?.isValid) {
         Alert.alert(t("UpgradeComplete"), t("subscriptionActiveUnlocked"));
       } else {
         Alert.alert(t("purchaseSynced"), t("purchaseSyncedDesc"));
@@ -376,10 +365,15 @@ const PurchaseScreen: React.FC = () => {
       if (isPurchaseCancelledError(error)) {
         return;
       }
+      if (isPurchaseAuthRequiredError(error)) {
+        // Signed out meanwhile (or the guard was bypassed): nothing was charged; sign in first.
+        goToSignIn();
+        return;
+      }
       logStoreError("subscribe", error);
       const message =
-        error instanceof Error && error.message === USER_FACING_SUBSCRIPTION_ERROR
-          ? error.message
+        error instanceof Error && error.message === ACCOUNT_VERIFICATION_ERROR
+          ? t("purchaseAccountCheckFailed")
           : USER_FACING_SUBSCRIPTION_ERROR;
       Alert.alert(t("subscriptionFailed"), message);
     } finally {
@@ -390,14 +384,19 @@ const PurchaseScreen: React.FC = () => {
   const handleRestorePurchases = async () => {
     if (actionLoading) return;
 
-    // Restore is scoped to the store account (Apple ID / Google account), not to
-    // an app account, so it must work without registration - Apple requires the
-    // Restore path to be reachable for anonymous buyers.
+    // Restore re-attaches store purchases and lets the backend claim them for the signed-in
+    // account, so a guest must not run it (it would tie a purchase to whichever account signs in
+    // next, or to none).
     if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
       Alert.alert(
         t("restoreUnavailable"),
         t("restoreUnavailableDesc")
       );
+      return;
+    }
+
+    if (!canPurchase) {
+      goToSignIn();
       return;
     }
 
@@ -409,21 +408,21 @@ const PurchaseScreen: React.FC = () => {
     setActionLoading(true);
     try {
       await initIAP();
-      const restoredStatus = await restorePurchases();
+      const restoredStatus = await restorePurchases(identity);
       if (!restoredStatus?.isValid) {
         Alert.alert(t("noPurchasesFound"), t("noPurchasesFoundDesc"));
         return;
       }
 
+      // The backend claims the purchase for this account only if nobody owns it yet; a purchase
+      // already owned by another account is refused (HTTP 409) and is never moved.
       let syncedStatus: Awaited<ReturnType<typeof syncRevenueCatStatusToBackend>> = null;
       let syncFailed = false;
-      if (accessToken) {
-        try {
-          syncedStatus = await syncRevenueCatStatusToBackend(accessToken, user?.id ?? null, "restore");
-        } catch (syncError) {
-          logStoreError("restore-sync", syncError);
-          syncFailed = true;
-        }
+      try {
+        syncedStatus = await syncRevenueCatStatusToBackend(identity.accessToken as string, identity.userId ?? null, "restore");
+      } catch (syncError) {
+        logStoreError("restore-sync", syncError);
+        syncFailed = true;
       }
       await refreshSubscription(true).catch((refreshError) => logStoreError("restore-refresh", refreshError));
 
@@ -439,8 +438,17 @@ const PurchaseScreen: React.FC = () => {
         );
       }
     } catch (error) {
+      if (isPurchaseAuthRequiredError(error)) {
+        goToSignIn();
+        return;
+      }
       logStoreError("restore", error);
-      Alert.alert(t("restoreFailed"), USER_FACING_SUBSCRIPTION_ERROR);
+      Alert.alert(
+        t("restoreFailed"),
+        error instanceof Error && error.message === ACCOUNT_VERIFICATION_ERROR
+          ? t("purchaseAccountCheckFailed")
+          : USER_FACING_SUBSCRIPTION_ERROR
+      );
     } finally {
       setActionLoading(false);
     }
@@ -450,18 +458,18 @@ const PurchaseScreen: React.FC = () => {
     // Native store subscriptions are managed in the Apple/Google account
     // settings, which needs no app account. Only the Stripe billing portal does,
     // because the backend builds the portal session from a user record.
-    if (!usesNativeStorePurchase && !accessToken) {
-      promptSignIn("Please sign in before opening billing or subscription settings.");
+    if (!usesNativeStorePurchase && !canPurchase) {
+      goToSignIn();
       return;
     }
     try {
       if (Platform.OS === "web") {
-        await startStripePortal(accessToken as string);
+        await startStripePortal(identity);
         return;
       }
 
       if (!isNativeStorePurchaseEnabled()) {
-        await startStripePortal(accessToken as string);
+        await startStripePortal(identity);
         return;
       }
       await cancelSubscription();
@@ -509,12 +517,30 @@ const PurchaseScreen: React.FC = () => {
     );
   }
 
-  // True when this build buys through the native store (RevenueCat/StoreKit or
-  // Play Billing). Those purchases are anonymous-capable, so Apple Guideline
-  // 5.1.1(v) forbids gating them behind registration.
+  // True when this build buys through the native store (RevenueCat/StoreKit or Play Billing).
   const usesNativeStorePurchase = Platform.OS !== "web" && isNativeStorePurchaseEnabled();
-  // Offer account creation only as an optional benefit, after the paywall.
-  const showOptionalAccountPrompt = usesNativeStorePurchase && !accessToken;
+
+  // A guest cannot buy, restore or manage a Pro purchase here: Pro belongs to a HealthAge account
+  // (it used to be possible to buy anonymously, which left paid purchases with no account). These
+  // buttons open the existing Sign in / Create account screens and return to this screen after.
+  const accountRequiredButtons = (
+    <View style={styles.accountPromptRow}>
+      <TouchableOpacity
+        style={styles.accountPromptBtn}
+        onPress={() => goToSignIn("SignIn")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.accountPromptBtnText}>{t("signIn")}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={styles.accountPromptBtn}
+        onPress={() => goToSignIn("SignUp")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.accountPromptBtnText}>{t("createAccount")}</Text>
+      </TouchableOpacity>
+    </View>
+  );
 
   const planPrice = selectedPlan?.priceString || FALLBACK_PLAN_PRICE;
   const planTitle = selectedPlan?.title || selectedPlan?.description || FALLBACK_PLAN_DESCRIPTION;
@@ -611,6 +637,20 @@ const PurchaseScreen: React.FC = () => {
                 disabled={actionLoading}
               />
             ) : null}
+          </View>
+        ) : !canPurchase ? (
+          // Guest: no plan, price, Upgrade or Restore - only the way to sign in.
+          <View
+            style={[
+              styles.accessCard,
+              webContentWidthStyle,
+              isNativeMobile ? styles.accessCardMobile : null,
+            ]}
+          >
+            <Text style={styles.accessTitle}>Health Age Pro</Text>
+            <Text style={styles.accessSubtitle}>{t("signInRequired")}</Text>
+            <Text style={styles.accountPromptText}>{t("purchaseRequiresAccountDesc")}</Text>
+            {accountRequiredButtons}
           </View>
         ) : (
           <View
@@ -715,28 +755,13 @@ const PurchaseScreen: React.FC = () => {
         )}
 
         {/*
-          Apple Guideline 5.1.1(v): account creation is offered only as an
-          optional convenience for syncing across devices, never as a gate in
-          front of the purchase. Shown to anonymous users on native only.
+          A guest who already holds Pro from an earlier anonymous purchase keeps seeing it above, and
+          is asked to sign in so it can be linked to an account (Restore Purchases, signed in).
         */}
-        {showOptionalAccountPrompt ? (
+        {isSubscribed && !canPurchase ? (
           <View style={[styles.accountPromptCard, webContentWidthStyle ?? undefined]}>
-            <Text style={styles.accountPromptText}>{t("syncAccountPrompt")}</Text>
-            <View style={styles.accountPromptRow}>
-              <TouchableOpacity
-                style={styles.accountPromptBtn}
-                onPress={() => rootNavigate("SignIn")}
-              >
-                <Text style={styles.accountPromptBtnText}>{t("signIn")}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.accountPromptBtn}
-                onPress={() => rootNavigate("SignUp")}
-              >
-                <Text style={styles.accountPromptBtnText}>{t("createAccount")}</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.accountPromptHint}>{t("continueWithoutAccount")}</Text>
+            <Text style={styles.accountPromptText}>{t("purchaseRequiresAccountDesc")}</Text>
+            {accountRequiredButtons}
           </View>
         ) : null}
 

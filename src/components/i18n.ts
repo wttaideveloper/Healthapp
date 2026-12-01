@@ -147,6 +147,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age is intended for informational and educational purposes only. It is not a medical diagnosis and should not be used as a substitute for professional medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional before making any medical decisions or changes to your healthcare.",
       Rs_MedicalSources: "Medical Sources",
+      purchaseRequiresAccountDesc: "Your Pro subscription is linked to your HealthAge account. Sign in or create an account first, then come back here to upgrade.",
+      purchaseAccountCheckFailed: "We couldn't confirm your account with the store, so nothing was started and you have not been charged. Please check your connection and try again.",
       profile: "Profile",
       accountDetails: "Account details",
       workspaceAccessActive: "Workspace access is active",
@@ -780,6 +782,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "हेल्थ एज केवल सूचनात्मक और शैक्षिक उद्देश्यों के लिए है। यह चिकित्सा निदान नहीं है और पेशेवर चिकित्सा सलाह, निदान या उपचार के विकल्प के रूप में उपयोग नहीं किया जाना चाहिए। अपने स्वास्थ्य देखभाल में कोई भी चिकित्सा निर्णय या परिवर्तन करने से पहले हमेशा एक योग्य स्वास्थ्य देखभाल पेशेवर से परामर्श करें।",
       Rs_MedicalSources: "चिकित्सा स्रोत",
+      purchaseRequiresAccountDesc: "आपकी Pro सदस्यता आपके HealthAge खाते से जुड़ी होती है। पहले साइन इन करें या खाता बनाएँ, फिर अपग्रेड करने के लिए यहाँ लौटें।",
+      purchaseAccountCheckFailed: "हम स्टोर के साथ आपके खाते की पुष्टि नहीं कर सके, इसलिए कुछ भी शुरू नहीं किया गया और आपसे कोई शुल्क नहीं लिया गया। कृपया अपना कनेक्शन जाँचें और फिर से प्रयास करें।",
       profile: "प्रोफ़ाइल",
       accountDetails: "खाते का विवरण",
       Rs_MedicalSource1Title: "अलामेडा काउंटी अध्ययन और जीवनशैली की आदतें",
@@ -1397,6 +1401,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age está destinado únicamente a fines informativos y educativos. No es un diagnóstico médico y no debe utilizarse como sustituto del asesoramiento, diagnóstico o tratamiento médico profesional. Siempre consulte a un profesional de la salud calificado antes de tomar decisiones médicas o realizar cambios en su atención médica.",
       Rs_MedicalSources: "Fuentes médicas",
+      purchaseRequiresAccountDesc: "Tu suscripción Pro está vinculada a tu cuenta de HealthAge. Primero inicia sesión o crea una cuenta y luego vuelve aquí para actualizar.",
+      purchaseAccountCheckFailed: "No pudimos confirmar tu cuenta con la tienda, por lo que no se inició nada ni se te ha cobrado. Revisa tu conexión e inténtalo de nuevo.",
       profile: "Perfil",
       accountDetails: "Datos de la cuenta",
       Rs_MedicalSource1Title: "Estudio del condado de Alameda y hábitos de vida",
@@ -1990,6 +1996,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "ヘルスエイジは情報提供および教育目的のみを意図しています。医療診断ではなく、専門的な医療アドバイス、診断、治療の代わりに使用すべきではありません。医療上の決定や医療の変更を行う前に、必ず資格のある医療専門家にご相談ください。",
       Rs_MedicalSources: "医療情報の出典",
+      purchaseRequiresAccountDesc: "Proサブスクリプションは HealthAge アカウントに紐づきます。先にサインインまたはアカウントを作成してから、こちらに戻ってアップグレードしてください。",
+      purchaseAccountCheckFailed: "ストアでアカウントを確認できなかったため、何も開始されず、請求も行われていません。接続を確認して、もう一度お試しください。",
       profile: "プロフィール",
       accountDetails: "アカウント情報",
       Rs_MedicalSource1Title: "アラメダ郡研究と生活習慣",
@@ -2604,6 +2612,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age est destiné uniquement à des fins d'information et d'éducation. Il ne constitue pas un diagnostic médical et ne doit pas être utilisé en remplacement d'un avis, d'un diagnostic ou d'un traitement médical professionnel. Consultez toujours un professionnel de santé qualifié avant de prendre des décisions médicales ou de modifier vos soins de santé.",
       Rs_MedicalSources: "Sources médicales",
+      purchaseRequiresAccountDesc: "Votre abonnement Pro est lié à votre compte HealthAge. Connectez-vous ou créez d'abord un compte, puis revenez ici pour passer à la version supérieure.",
+      purchaseAccountCheckFailed: "Nous n'avons pas pu confirmer votre compte auprès du store ; l'opération n'a donc pas été lancée et vous n'avez pas été débité. Vérifiez votre connexion et réessayez.",
       profile: "Profil",
       accountDetails: "Informations du compte",
       Rs_MedicalSource1Title: "Étude du comté d'Alameda et habitudes de vie",
@@ -3225,6 +3235,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "健康年龄仅供信息和教育目的使用。它不是医学诊断，不能替代专业医疗建议、诊断或治疗。在做出任何医疗决定或更改医疗保健方案之前，请务必咨询合格的医疗专业人士。",
       Rs_MedicalSources: "医疗来源",
+      purchaseRequiresAccountDesc: "您的 Pro 订阅与您的 HealthAge 账户绑定。请先登录或创建账户，然后回到这里升级。",
+      purchaseAccountCheckFailed: "我们无法通过商店确认您的账户，因此未开始任何操作，您也未被扣费。请检查网络连接后重试。",
       profile: "个人资料",
       accountDetails: "账户信息",
       Rs_MedicalSource1Title: "阿拉米达县研究与生活习惯",
@@ -3808,6 +3820,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "يُخصص عمر الصحة لأغراض إعلامية وتعليمية فقط. وهو ليس تشخيصًا طبيًا ولا ينبغي استخدامه كبديل للاستشارة الطبية المهنية أو التشخيص أو العلاج. استشر دائمًا متخصصًا في الرعاية الصحية مؤهلًا قبل اتخاذ أي قرارات طبية أو إجراء تغييرات على رعايتك الصحية.",
       Rs_MedicalSources: "المصادر الطبية",
+      purchaseRequiresAccountDesc: "اشتراك Pro مرتبط بحسابك في HealthAge. سجّل الدخول أو أنشئ حسابًا أولًا، ثم عد إلى هنا للترقية.",
+      purchaseAccountCheckFailed: "تعذّر تأكيد حسابك لدى المتجر، لذا لم يبدأ أي إجراء ولم يتم خصم أي مبلغ منك. يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
       profile: "الملف الشخصي",
       accountDetails: "تفاصيل الحساب",
       workspaceAccessActive: "الوصول عبر مساحة العمل نشط",
@@ -4826,6 +4840,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "헬스 에이지는 정보 및 교육 목적으로만 제공됩니다. 의학적 진단이 아니며 전문적인 의료 조언, 진단 또는 치료를 대체해서는 안 됩니다. 의료 결정을 내리거나 건강 관리를 변경하기 전에 항상 자격을 갖춘 의료 전문가와 상담하십시오.",
       Rs_MedicalSources: "의료 출처",
+      purchaseRequiresAccountDesc: "Pro 구독은 HealthAge 계정에 연결됩니다. 먼저 로그인하거나 계정을 만든 다음 이곳으로 돌아와 업그레이드하세요.",
+      purchaseAccountCheckFailed: "스토어에서 계정을 확인하지 못해 아무 작업도 시작되지 않았으며 결제도 이루어지지 않았습니다. 연결 상태를 확인하고 다시 시도하세요.",
       profile: "프로필",
       accountDetails: "계정 정보",
       Rs_MedicalSource1Title: "앨러미다 카운티 연구와 생활 습관",
@@ -5434,6 +5450,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age предназначен только для информационных и образовательных целей. Это не медицинский диагноз и не должен использоваться в качестве замены профессиональной медицинской консультации, диагностики или лечения. Всегда консультируйтесь с квалифицированным медицинским специалистом перед принятием медицинских решений или изменением вашего медицинского обслуживания.",
       Rs_MedicalSources: "Медицинские источники",
+      purchaseRequiresAccountDesc: "Подписка Pro привязывается к вашему аккаунту HealthAge. Сначала войдите или создайте аккаунт, а затем вернитесь сюда, чтобы оформить подписку.",
+      purchaseAccountCheckFailed: "Не удалось подтвердить ваш аккаунт в магазине, поэтому ничего не было запущено и деньги не списаны. Проверьте подключение и повторите попытку.",
       profile: "Профиль",
       accountDetails: "Данные аккаунта",
       Rs_MedicalSource1Title: "Исследование округа Аламида и образ жизни",
@@ -6059,6 +6077,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "O Health Age destina-se apenas a fins informativos e educacionais. Não é um diagnóstico médico e não deve ser utilizado como substituto de aconselhamento, diagnóstico ou tratamento médico profissional. Consulte sempre um profissional de saúde qualificado antes de tomar decisões médicas ou alterar os seus cuidados de saúde.",
       Rs_MedicalSources: "Fontes médicas",
+      purchaseRequiresAccountDesc: "Sua assinatura Pro fica vinculada à sua conta HealthAge. Entre ou crie uma conta primeiro e depois volte aqui para fazer o upgrade.",
+      purchaseAccountCheckFailed: "Não foi possível confirmar sua conta com a loja, então nada foi iniciado e você não foi cobrado. Verifique sua conexão e tente novamente.",
       profile: "Perfil",
       accountDetails: "Dados da conta",
       Rs_MedicalSource1Title: "Estudo do Condado de Alameda e hábitos de vida",
@@ -6683,6 +6703,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age dient ausschließlich zu Informations- und Bildungszwecken. Es stellt keine medizinische Diagnose dar und sollte nicht als Ersatz für professionelle medizinische Beratung, Diagnose oder Behandlung verwendet werden. Konsultieren Sie immer einen qualifizierten Gesundheitsfachmann, bevor Sie medizinische Entscheidungen treffen oder Änderungen an Ihrer Gesundheitsversorgung vornehmen.",
       Rs_MedicalSources: "Medizinische Quellen",
+      purchaseRequiresAccountDesc: "Dein Pro-Abonnement ist mit deinem HealthAge-Konto verknüpft. Melde dich zuerst an oder erstelle ein Konto und komm dann hierher zurück, um zu upgraden.",
+      purchaseAccountCheckFailed: "Wir konnten dein Konto beim Store nicht bestätigen. Daher wurde nichts gestartet und nichts abgebucht. Bitte prüfe deine Verbindung und versuche es erneut.",
       profile: "Profil",
       accountDetails: "Kontodaten",
       Rs_MedicalSource1Title: "Alameda-County-Studie und Lebensgewohnheiten",
@@ -7711,6 +7733,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age chỉ nhằm mục đích thông tin và giáo dục. Đây không phải là chẩn đoán y tế và không nên được sử dụng thay thế cho tư vấn, chẩn đoán hoặc điều trị y tế chuyên nghiệp. Luôn tham khảo ý kiến chuyên gia chăm sóc sức khỏe có trình độ trước khi đưa ra bất kỳ quyết định y tế nào hoặc thay đổi chăm sóc sức khỏe của bạn.",
       Rs_MedicalSources: "Nguồn y tế",
+      purchaseRequiresAccountDesc: "Gói Pro được liên kết với tài khoản HealthAge của bạn. Hãy đăng nhập hoặc tạo tài khoản trước, sau đó quay lại đây để nâng cấp.",
+      purchaseAccountCheckFailed: "Chúng tôi không thể xác nhận tài khoản của bạn với cửa hàng nên chưa có thao tác nào được bắt đầu và bạn chưa bị tính phí. Vui lòng kiểm tra kết nối và thử lại.",
       profile: "Hồ sơ",
       accountDetails: "Thông tin tài khoản",
       Rs_MedicalSource1Title: "Nghiên cứu Quận Alameda và thói quen sống",
@@ -8330,6 +8354,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Ny Health Age dia natao ho an'ny tanjona fanazavana sy fanabeazana fotsiny. Tsy diagnôzy ara-pitsaboana izany ary tsy tokony hampiasaina ho solon'ny torohevitra, diagnôzy na fitsaboana ara-pitsaboana matihanina. Mila mihevitra matihanina momba ny fahasalamana foana alohan'ny handraisana fanapahan-kevitra ara-pitsaboana na fanovana ny fikarakarana ny fahasalamanao.",
       Rs_MedicalSources: "Loharanom-pitsaboana",
+      purchaseRequiresAccountDesc: "Mifandray amin'ny kaontinao HealthAge ny famandrihana Pro-nao. Midira na manaova kaonty aloha, avy eo miverena eto hanatsara.",
+      purchaseAccountCheckFailed: "Tsy voamarina tamin'ny fivarotana ny kaontinao, ka tsy nisy natomboka ary tsy nisy vola nalaina taminao. Hamarino ny fifandraisanao ary andramo indray.",
       profile: "Mombamomba",
       accountDetails: "Antsipirian'ny kaonty",
       Rs_MedicalSource1Title: "Fandinihana tao amin'ny Alameda County sy ny fahazarana amin'ny fiainana",
@@ -8942,6 +8968,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Health Age er kun beregnet til informations- og uddannelsesformål. Det er ikke en medicinsk diagnose og skal ikke bruges som erstatning for professionel medicinsk rådgivning, diagnose eller behandling. Kontakt altid en kvalificeret sundhedsfaglig person, før du træffer medicinske beslutninger eller ændrer din sundhedspleje.",
       Rs_MedicalSources: "Medicinske kilder",
+      purchaseRequiresAccountDesc: "Dit Pro-abonnement er knyttet til din HealthAge-konto. Log først ind eller opret en konto, og vend derefter tilbage hertil for at opgradere.",
+      purchaseAccountCheckFailed: "Vi kunne ikke bekræfte din konto hos butikken, så intet blev startet, og du er ikke blevet trukket. Tjek din forbindelse, og prøv igen.",
       profile: "Profil",
       accountDetails: "Kontooplysninger",
       Rs_MedicalSource1Title: "Alameda County-undersøgelsen og livsstilsvaner",
@@ -9550,6 +9578,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "ஹெல்த் ஏஜ் தகவல் மற்றும் கல்வி நோக்கங்களுக்காக மட்டுமே பயன்படுத்தப்படுகிறது. இது மருத்துவ கண்டறிதல் அல்ல, மேலும் தொழில்முறை மருத்துவ ஆலோசனை, கண்டறிதல் அல்லது சிகிச்சைக்கு மாற்றாக பயன்படுத்தப்படக்கூடாது. எந்த மருத்துவ முடிவுகளையும் எடுப்பதற்கோ அல்லது உங்கள் சுகாதார பராமரிப்பில் மாற்றங்கள் செய்வதற்கோ முன் எப்போதும் தகுதிபெற்ற சுகாதார நிபுணரை அணுகவும்.",
       Rs_MedicalSources: "மருத்துவ ஆதாரங்கள்",
+      purchaseRequiresAccountDesc: "உங்கள் Pro சந்தா உங்கள் HealthAge கணக்குடன் இணைக்கப்படுகிறது. முதலில் உள்நுழையவும் அல்லது கணக்கை உருவாக்கவும், பிறகு மேம்படுத்த இங்கே திரும்பி வாருங்கள்.",
+      purchaseAccountCheckFailed: "ஸ்டோரில் உங்கள் கணக்கை உறுதிப்படுத்த முடியவில்லை, எனவே எதுவும் தொடங்கப்படவில்லை, உங்களுக்குக் கட்டணமும் விதிக்கப்படவில்லை. உங்கள் இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.",
       profile: "சுயவிவரம்",
       accountDetails: "கணக்கு விவரங்கள்",
       Rs_MedicalSource1Title: "அலமேடா கவுண்டி ஆய்வும் வாழ்க்கை முறைப் பழக்கங்களும்",
@@ -10162,6 +10192,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "স্বাস্থ্য বয়স শুধুমাত্র তথ্যগত ও শিক্ষামূলক উদ্দেশ্যে তৈরি। এটি কোনো চিকিৎসা নির্ণয় নয় এবং পেশাদার চিকিৎসা পরামর্শ, রোগ নির্ণয় বা চিকিৎসার বিকল্প হিসেবে ব্যবহার করা উচিত নয়। কোনো চিকিৎসা সংক্রান্ত সিদ্ধান্ত নেওয়ার বা আপনার চিকিৎসায় পরিবর্তন আনার আগে সর্বদা একজন যোগ্য স্বাস্থ্যসেবা পেশাদারের পরামর্শ নিন।",
       Rs_MedicalSources: "চিকিৎসা সূত্রসমূহ",
+      purchaseRequiresAccountDesc: "আপনার Pro সাবস্ক্রিপশন আপনার HealthAge অ্যাকাউন্টের সঙ্গে যুক্ত থাকে। আগে সাইন ইন করুন বা অ্যাকাউন্ট তৈরি করুন, তারপর আপগ্রেড করতে এখানে ফিরে আসুন।",
+      purchaseAccountCheckFailed: "স্টোরের সঙ্গে আপনার অ্যাকাউন্ট যাচাই করা যায়নি, তাই কিছুই শুরু হয়নি এবং আপনার কাছ থেকে কোনো অর্থ কাটা হয়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
       profile: "প্রোফাইল",
       accountDetails: "অ্যাকাউন্টের বিবরণ",
       Rs_MedicalSource1Title: "আলামেডা কাউন্টি গবেষণা ও জীবনযাপনের অভ্যাস",
@@ -10747,6 +10779,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Usia Kesehatan hanya ditujukan untuk tujuan informasi dan edukasi. Ini bukan diagnosis medis dan tidak boleh digunakan sebagai pengganti nasihat, diagnosis, atau perawatan medis profesional. Selalu konsultasikan dengan tenaga kesehatan yang berkualifikasi sebelum membuat keputusan medis apa pun atau mengubah perawatan kesehatan Anda.",
       Rs_MedicalSources: "Sumber Medis",
+      purchaseRequiresAccountDesc: "Langganan Pro Anda terhubung ke akun HealthAge Anda. Masuk atau buat akun terlebih dahulu, lalu kembali ke sini untuk meningkatkan.",
+      purchaseAccountCheckFailed: "Kami tidak dapat mengonfirmasi akun Anda dengan toko, sehingga tidak ada yang dimulai dan Anda tidak dikenai biaya. Periksa koneksi Anda lalu coba lagi.",
       profile: "Profil",
       accountDetails: "Detail akun",
       Rs_MedicalSource1Title: "Studi Alameda County dan kebiasaan gaya hidup",
@@ -11331,6 +11365,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "Sağlık Yaşı yalnızca bilgilendirme ve eğitim amaçlıdır. Tıbbi bir teşhis değildir ve profesyonel tıbbi tavsiye, teşhis veya tedavinin yerine kullanılmamalıdır. Herhangi bir tıbbi karar vermeden veya sağlık bakımınızda değişiklik yapmadan önce daima nitelikli bir sağlık uzmanına danışın.",
       Rs_MedicalSources: "Tıbbi Kaynaklar",
+      purchaseRequiresAccountDesc: "Pro aboneliğiniz HealthAge hesabınıza bağlıdır. Önce oturum açın veya hesap oluşturun, ardından yükseltmek için buraya dönün.",
+      purchaseAccountCheckFailed: "Hesabınız mağaza ile doğrulanamadı; bu yüzden hiçbir işlem başlatılmadı ve sizden ücret alınmadı. Lütfen bağlantınızı kontrol edip tekrar deneyin.",
       profile: "Profil",
       accountDetails: "Hesap bilgileri",
       workspaceAccessActive: "Çalışma alanı erişimi etkin",
@@ -11916,6 +11952,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "ఆరోగ్య వయస్సు కేవలం సమాచార మరియు విద్యా ప్రయోజనాల కోసం మాత్రమే. ఇది వైద్య నిర్ధారణ కాదు మరియు వృత్తిపరమైన వైద్య సలహా, నిర్ధారణ లేదా చికిత్సకు ప్రత్యామ్నాయంగా ఉపయోగించకూడదు. ఏదైనా వైద్య నిర్ణయం తీసుకునే ముందు లేదా మీ ఆరోగ్య సంరక్షణలో మార్పులు చేసే ముందు ఎల్లప్పుడూ అర్హత కలిగిన వైద్య నిపుణుడిని సంప్రదించండి.",
       Rs_MedicalSources: "వైద్య మూలాలు",
+      purchaseRequiresAccountDesc: "మీ Pro సబ్‌స్క్రిప్షన్ మీ HealthAge ఖాతాకు లింక్ అవుతుంది. ముందుగా సైన్ ఇన్ చేయండి లేదా ఖాతా సృష్టించండి, ఆపై అప్‌గ్రేడ్ చేయడానికి ఇక్కడికి తిరిగి రండి.",
+      purchaseAccountCheckFailed: "స్టోర్‌తో మీ ఖాతాను నిర్ధారించలేకపోయాము, కాబట్టి ఏదీ ప్రారంభం కాలేదు మరియు మీకు ఛార్జ్ చేయబడలేదు. దయచేసి మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
       profile: "ప్రొఫైల్",
       accountDetails: "ఖాతా వివరాలు",
       workspaceAccessActive: "వర్క్‌స్పేస్ యాక్సెస్ యాక్టివ్‌గా ఉంది",
@@ -12500,6 +12538,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "ਸਿਹਤ ਦੀ ਉਮਰ ਸਿਰਫ਼ ਜਾਣਕਾਰੀ ਅਤੇ ਸਿੱਖਿਆ ਦੇ ਉਦੇਸ਼ ਲਈ ਹੈ। ਇਹ ਕੋਈ ਮੈਡੀਕਲ ਨਿਦਾਨ ਨਹੀਂ ਹੈ ਅਤੇ ਇਸਨੂੰ ਪੇਸ਼ੇਵਰ ਮੈਡੀਕਲ ਸਲਾਹ, ਨਿਦਾਨ ਜਾਂ ਇਲਾਜ ਦੇ ਬਦਲ ਵਜੋਂ ਨਹੀਂ ਵਰਤਣਾ ਚਾਹੀਦਾ। ਕੋਈ ਵੀ ਮੈਡੀਕਲ ਫ਼ੈਸਲਾ ਲੈਣ ਜਾਂ ਆਪਣੀ ਸਿਹਤ ਸੰਭਾਲ ਵਿੱਚ ਤਬਦੀਲੀ ਕਰਨ ਤੋਂ ਪਹਿਲਾਂ ਹਮੇਸ਼ਾ ਯੋਗ ਸਿਹਤ ਮਾਹਿਰ ਦੀ ਸਲਾਹ ਲਓ।",
       Rs_MedicalSources: "ਮੈਡੀਕਲ ਸਰੋਤ",
+      purchaseRequiresAccountDesc: "ਤੁਹਾਡੀ Pro ਸਬਸਕ੍ਰਿਪਸ਼ਨ ਤੁਹਾਡੇ HealthAge ਖਾਤੇ ਨਾਲ ਜੁੜੀ ਹੁੰਦੀ ਹੈ। ਪਹਿਲਾਂ ਸਾਈਨ ਇਨ ਕਰੋ ਜਾਂ ਖਾਤਾ ਬਣਾਓ, ਫਿਰ ਅੱਪਗ੍ਰੇਡ ਕਰਨ ਲਈ ਇੱਥੇ ਵਾਪਸ ਆਓ।",
+      purchaseAccountCheckFailed: "ਸਟੋਰ ਨਾਲ ਤੁਹਾਡੇ ਖਾਤੇ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਹੋ ਸਕੀ, ਇਸ ਲਈ ਕੁਝ ਵੀ ਸ਼ੁਰੂ ਨਹੀਂ ਹੋਇਆ ਅਤੇ ਤੁਹਾਡੇ ਤੋਂ ਕੋਈ ਚਾਰਜ ਨਹੀਂ ਲਿਆ ਗਿਆ। ਕਿਰਪਾ ਕਰਕੇ ਆਪਣਾ ਕਨੈਕਸ਼ਨ ਜਾਂਚੋ ਅਤੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
       profile: "ਪ੍ਰੋਫਾਈਲ",
       accountDetails: "ਖਾਤੇ ਦੇ ਵੇਰਵੇ",
       workspaceAccessActive: "ਵਰਕਸਪੇਸ ਪਹੁੰਚ ਸਰਗਰਮ ਹੈ",
@@ -13088,6 +13128,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "سن سلامت تنها برای اهداف اطلاع‌رسانی و آموزشی است. این یک تشخیص پزشکی نیست و نباید جایگزین مشاوره، تشخیص یا درمان پزشکی حرفه‌ای شود. پیش از هرگونه تصمیم پزشکی یا تغییر در مراقبت‌های سلامتی خود، همواره با یک متخصص واجد شرایط مشورت کنید.",
       Rs_MedicalSources: "منابع پزشکی",
+      purchaseRequiresAccountDesc: "اشتراک Pro به حساب HealthAge شما متصل است. ابتدا وارد شوید یا یک حساب بسازید، سپس برای ارتقا به اینجا برگردید.",
+      purchaseAccountCheckFailed: "حساب شما در فروشگاه تأیید نشد، بنابراین هیچ کاری آغاز نشد و مبلغی از شما کسر نشد. لطفاً اتصال خود را بررسی کنید و دوباره تلاش کنید.",
       profile: "نمایه",
       accountDetails: "جزئیات حساب",
       workspaceAccessActive: "دسترسی از طریق فضای کاری فعال است",
@@ -13672,6 +13714,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "صحت کی عمر صرف معلوماتی اور تعلیمی مقاصد کے لیے ہے۔ یہ کوئی طبی تشخیص نہیں ہے اور اسے پیشہ ورانہ طبی مشورے، تشخیص یا علاج کے متبادل کے طور پر استعمال نہیں کرنا چاہیے۔ کوئی بھی طبی فیصلہ کرنے یا اپنی صحت کی دیکھ بھال میں تبدیلی کرنے سے پہلے ہمیشہ کسی مستند طبی ماہر سے مشورہ کریں۔",
       Rs_MedicalSources: "طبی ذرائع",
+      purchaseRequiresAccountDesc: "آپ کی Pro سبسکرپشن آپ کے HealthAge اکاؤنٹ سے منسلک ہوتی ہے۔ پہلے سائن ان کریں یا اکاؤنٹ بنائیں، پھر اپ گریڈ کرنے کے لیے یہاں واپس آئیں۔",
+      purchaseAccountCheckFailed: "اسٹور کے ساتھ آپ کے اکاؤنٹ کی تصدیق نہیں ہو سکی، اس لیے کچھ شروع نہیں ہوا اور آپ سے کوئی رقم نہیں کاٹی گئی۔ براہ کرم اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں۔",
       profile: "پروفائل",
       accountDetails: "اکاؤنٹ کی تفصیلات",
       workspaceAccessActive: "ورک اسپیس رسائی فعال ہے",
@@ -14257,6 +14301,8 @@ const resources = {
       Rs_MedicalDisclaimerText:
         "גיל הבריאות מיועד למטרות מידע וחינוך בלבד. אין מדובר באבחנה רפואית ואין להשתמש בו כתחליף לייעוץ, אבחון או טיפול רפואי מקצועי. יש להתייעץ תמיד עם איש מקצוע רפואי מוסמך לפני קבלת החלטות רפואיות או שינוי בטיפול הרפואי שלך.",
       Rs_MedicalSources: "מקורות רפואיים",
+      purchaseRequiresAccountDesc: "מנוי ה-Pro שלך מקושר לחשבון HealthAge שלך. יש להתחבר או ליצור חשבון קודם, ואז לחזור לכאן כדי לשדרג.",
+      purchaseAccountCheckFailed: "לא ניתן היה לאמת את החשבון שלך מול החנות, ולכן שום פעולה לא התחילה ולא חויבת. יש לבדוק את החיבור ולנסות שוב.",
       profile: "פרופיל",
       accountDetails: "פרטי החשבון",
       workspaceAccessActive: "הגישה דרך סביבת העבודה פעילה",
