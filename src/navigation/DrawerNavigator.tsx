@@ -141,6 +141,8 @@ export type DrawerParamList = {
     age: string;
     answers: { questionId: number; text: string; points: number }[];
     reportId?: string;
+    /** The saved report's date (YYYY-MM-DD), shown on the PDF. Absent for a report that was just created. */
+    reportDate?: string;
     reportData: {
       name?: string;
       height?: string;
@@ -237,6 +239,8 @@ export type StackParamList = {
     age: string;
     answers: { questionId: number; text: string; points: number }[];
     reportId?: string;
+    /** The saved report's date (YYYY-MM-DD), shown on the PDF. Absent for a report that was just created. */
+    reportDate?: string;
     reportData: {
       name: string;
       height: string;

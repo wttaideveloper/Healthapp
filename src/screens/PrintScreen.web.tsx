@@ -327,6 +327,11 @@ const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 
   const previews = docType === "Report" ? reportPreviewA4 : questionnairePreviewA4;
   const previewAsset = previews[templateLanguage] ?? previews.en;
+  // The page's real proportions. The preview is as large as the page allows (up to a readable cap) instead of a small
+  // page floating in a fixed-height box with empty space on both sides.
+  const previewSize = Image.resolveAssetSource(previewAsset);
+  const previewAspectRatio =
+    previewSize?.width && previewSize?.height ? previewSize.width / previewSize.height : 1 / 1.414;
 
   const getTemplateAsset = (paperSize: PaperSize): number =>
     templates[paperSize][templateLanguage] ?? templates[paperSize].en;
@@ -398,7 +403,7 @@ const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
       </View>
 
       <View style={styles.previewWrap}>
-        <Image source={previewAsset} style={styles.preview} resizeMode="contain" />
+        <Image source={previewAsset} style={[styles.preview, { aspectRatio: previewAspectRatio }]} resizeMode="contain" />
       </View>
 
       {usingFallbackTemplate ? (
@@ -425,10 +430,11 @@ const styles = StyleSheet.create({
   closeBtn: { flexDirection: "row", gap: 4, justifyContent: "center", alignItems: "center" },
   closeText: { fontWeight: 500, fontSize: 16, color: "#0C9FD5" },
   closeIcon: { width: 25, height: 25 },
-  previewWrap: { flexDirection: "row", width: "100%", justifyContent: "center" },
+  previewWrap: { width: "100%", alignItems: "center" },
+  // 560 keeps the 450-490 px preview renders sharp; the downloaded PDF itself is full resolution.
   preview: {
     width: "100%",
-    height: 405,
+    maxWidth: 560,
     borderWidth: 2,
     borderColor: "#DFE9F0",
     borderRadius: 12,

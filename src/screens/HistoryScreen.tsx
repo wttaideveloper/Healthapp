@@ -674,11 +674,12 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
     protection.desktop.reportsNotLinked === 0;
 
   const navigateToReport = React.useCallback(
-    (reportDetails: any, answersArray: any[], reportId: string) => {
+    (reportDetails: any, answersArray: any[], reportId: string, reportDate?: string) => {
       navigation.navigate("ReportScreen", {
         age: reportDetails?.age,
         answers: answersArray,
         reportId,
+        reportDate,
         reportData: {
           name: reportDetails?.name,
           height: reportDetails?.height,
@@ -1159,7 +1160,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                           handleCheckboxToggle(val.id);
                           return;
                         }
-                        navigateToReport(reportDetails, answersArray, val.id);
+                        navigateToReport(reportDetails, answersArray, val.id, val.date);
                       }}
                       key={index}
                       style={{
@@ -1293,7 +1294,7 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                         </View>
                         <TouchableOpacity
                           onPress={() => {
-                            navigateToReport(reportDetails, answersArray, val.id);
+                            navigateToReport(reportDetails, answersArray, val.id, val.date);
                           }}
                           style={{
                             flexDirection: "row",

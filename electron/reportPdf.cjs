@@ -236,11 +236,16 @@ async function renderHtmlToPdf(html) {
     const buffer = await withTimeout(
       (async () => {
         await renderWindow.loadURL(dataUrl);
-        // printBackground keeps the gradient header and coloured cards (the header text is
-        // white). Letter matches the iOS export and the bundled blank report template.
+        // The report is a print document that declares its own page with CSS @page (paper size, margins on
+        // every page, "page / pages" in the footer margin; see src/components/utils/reportHtml.ts).
+        // preferCSSPageSize makes Chromium use that page. Letter stays as the fallback for an HTML document
+        // that declares none, and matches the iOS export. The size of this hidden window is irrelevant:
+        // the PDF is laid out for the paper, never for a window or a phone screen.
+        // printBackground keeps the tinted summary, recommendation and disclaimer panels.
         return renderWindow.webContents.printToPDF({
           pageSize: "Letter",
           printBackground: true,
+          preferCSSPageSize: true,
         });
       })(),
       RENDER_TIMEOUT_MS

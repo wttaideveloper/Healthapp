@@ -279,6 +279,11 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 
   const previews = docType === "Report" ? reportPreviewA4 : questionnairePreviewA4;
   const previewAsset = previews[templateLanguage] ?? previews.en;
+  // The page's real proportions. The preview is as large as the page allows (up to a readable cap) instead of a small
+  // page floating in a fixed-height box with empty space on both sides.
+  const previewSize = Image.resolveAssetSource(previewAsset);
+  const previewAspectRatio =
+    previewSize?.width && previewSize?.height ? previewSize.width / previewSize.height : 1 / 1.414;
 
   const fetchReportSettings = async () => {
     const currentSettings = (await getSettings()) as SettingsRecord | null;
@@ -453,16 +458,16 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 
       <View
         style={{
-          flexDirection: "row",
           width: "100%",
-          justifyContent: "center",
+          alignItems: "center",
         }}
       >
         <Image
           source={previewAsset}
           style={{
             width: "100%",
-            height: 405,
+            maxWidth: 560,
+            aspectRatio: previewAspectRatio,
             borderWidth: 2,
             borderColor: "#DFE9F0",
             borderRadius: 12,

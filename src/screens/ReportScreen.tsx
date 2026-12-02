@@ -5,6 +5,7 @@ import {
   BackHandler,
   Image,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,10 +30,11 @@ import { previousRouteName, REPORT_RETURN_ROUTES } from "../components/utils/nav
 import { confirmDialog, notify } from "../components/utils/notify";
 import { isRTL } from "../components/utils/rtl";
 import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
+import { buildReportHtml, formatReportDate } from "../components/utils/reportHtml";
+import { getReportLogoDataUrl } from "../components/utils/reportLogo";
 import {
   buildReportPdfFileName,
   buildSavedFileLabels,
-  escapeHtml,
   isReportPdfError,
 } from "../components/utils/reportPdfShared";
 import { deleteReports } from "../components/utils/reportService";
@@ -359,222 +361,63 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const reportLanguage = (i18n.language || "en").toLowerCase().split("-")[0].replace(/[^a-z]/g, "") || "en";
   const reportDirection = isRTL(reportLanguage) ? "rtl" : "ltr";
 
-  // Function to download as PDF
-  // Source URLs are always left-to-right; `dir="ltr"` + isolate keeps them intact inside RTL text.
-  const generateRecommendationsHTML = recommendations
-    .map(
-      (rec) => `
-    <div class="recommendation">
-      <div class="check-icon-container">
-        <div class="check-icon">✔</div>
-      </div>
-      <div>
-        <strong>${t(rec.title)}</strong><br>${t(rec.description)}
-        <br><span style="font-size:12px;color:#3E5964;">${t("Rs_Source")}: </span><a href="${rec.citations_link}" dir="ltr" style="font-size:12px;color:#0B9FD5;unicode-bidi:isolate;">${rec.citations_link}</a>
-      </div>
-    </div>
-  `
-    )
-    .join("");
-
-  const generateCoreSourcesHTML = CORE_MEDICAL_SOURCES.map((rawSource) => {
-    const source = getLocalizedSource(rawSource, t);
-    return `
-      <li>
-        <strong>${escapeHtml(source.title)}</strong><br>
-        ${escapeHtml(source.description)}<br>
-        <a href="${source.url}" dir="ltr" style="font-size:12px;color:#0B9FD5;unicode-bidi:isolate;">${source.url}</a>
-      </li>
-    `;
-  }).join("");
-
-  const reportHtml = `
-    <html lang="${reportLanguage}" dir="${reportDirection}">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>${t("healthReport")}</title>
-        <style>
-            * {
-                margin: 0;
-                padding: 0;
-                box-sizing: border-box;
-                font-family: Arial, sans-serif;
-            }
-            body {
-                background-color: #f5f7fa;
-                display: flex;
-                justify-content: center;
-                padding: 20px;
-            }
-            .container {
-                width: 350px;
-                background-color: #fff;
-                border-radius: 15px;
-                box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
-                padding: 20px;
-            }
-            .header {
-                background: linear-gradient(to right, #0B9FD5, #284374);
-                color: #fff;
-                padding: 15px;
-                border-radius: 10px;
-                text-align: flex-start;
-                font-weight: bold;
-            }
-            .user-info {
-                margin-top: 10px;
-                padding: 10px;
-                border-radius: 10px;
-                display: flex;
-                justify-content: space-between;
-            }
-            .user-info div {
-                text-align: center;
-                font-size: 14px;
-            }
-            .health-age {
-                margin-top: 15px;
-                background: #fff8e5;
-                padding: 15px;
-                border-radius: 10px;
-                text-align: center;
-            }
-            .age-numbers {
-                display: flex;
-                justify-content: space-between;
-                margin-top: 10px;
-            }
-            .age-box {
-                width: 30%;
-                padding: 10px;
-                background-color: #eef2f6;
-                border-radius: 10px;
-                text-align: center;
-                font-size: 16px;
-                font-weight: bold;
-            }
-            .text-p{
-              font-size: 12px;
-              font-weight: 300;
-            }
-            .age-box:nth-child(2) {
-                background-color: #dff5e7;
-            }
-            .recommendations {
-                margin-top: 20px;
-            }
-            .recommendations h3 {
-                font-size: 16px;
-                margin-bottom: 10px;
-            }
-            .recommendation {
-                background-color: #f8f9fa;
-                padding: 10px;
-                border-radius: 10px;
-                margin-bottom: 10px;
-                display: flex;
-                align-items: center;
-                font-size: 14px;
-            }
-            .separator {
-              width: 100%;
-              margin-top:10px;
-              border-width: 1px;
-              border-color: white;
-              border-style: solid;
-            }
-            .check-icon-container {
-              width:40px;
-            }
-            .check-icon {
-                width: 20px;
-                height: 20px;
-                background-color: #4caf50;
-                color: white;
-                border-radius: 50%;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                font-size: 14px;
-                margin-right: 10px;
-            }
-            .disclaimer {
-              margin-top: 16px;
-              font-size: 12px;
-              color: #9c1b1b;
-              background: #fff0f0;
-              border-radius: 8px;
-              padding: 10px;
-            }
-            .sources {
-              margin-top: 16px;
-              padding: 12px;
-              border-radius: 8px;
-              background: #f4fafd;
-              border: 1px solid #d7ecf5;
-              font-size: 12px;
-              color: #194959;
-            }
-            .sources h3 {
-              margin: 0 0 8px;
-              font-size: 14px;
-            }
-            .sources li {
-              margin-bottom: 8px;
-            }
-            /* Right-to-left reports (Arabic, Hebrew, Urdu, Persian). The root dir already flips the
-               flex rows, list bullets and text alignment; only the physical icon spacing needs a
-               mirror. These rules do not apply to left-to-right languages. */
-            html[dir="rtl"] .check-icon {
-                margin-right: 0;
-                margin-left: 10px;
-            }
-            /* Urdu is normally set in Nastaliq, which needs taller lines to avoid clipping. */
-            html[lang="ur"] * {
-                font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Geeza Pro", Arial, sans-serif;
-            }
-            html[lang="ur"] body {
-                line-height: 2;
-            }
-        </style>
-    </head>
-    <body>
-      <div class="container">
-        <div class="header"><p class="text-p">${t("Rs_CustomizedReport")}</p><br><strong>${escapeHtml(userName)}</strong>
-          <div class="separator"></div>
-          <div class="user-info">
-            <div><p class="text-p">${t("gender")}: </p><br><strong>${escapeHtml(userGender ?? "NA")}</strong></div>
-            <div><p class="text-p">${t("age")}: </p><br><strong>${escapeHtml(userAge)}</strong></div>
-            <div><p class="text-p">${t("height")}: </p><br><strong>${escapeHtml(userHeight)}</strong></div>
-            <div><p class="text-p">${t("weight")}: </p><br><strong>${escapeHtml(userWeight)}</strong></div>
-          </div>
-        </div>
-        <div class="health-age">
-          <p>${t("Rs_YourHealthAge")} <strong>${escapeHtml(healthAge)}</strong> ${t("Rs_Versus", { defaultValue: "vs" })} ${t("Rs_YourActualAge")} <strong>${escapeHtml(userAge)}</strong></p>
-          <div class="age-numbers">
-            <div class="age-box">${escapeHtml(userAge)} <br><p class="text-p">${t("Rs_CurrentAge")}</p></div>
-            <div class="age-box">${escapeHtml(healthAge)} <br><p class="text-p">${t("Rs_HealthAge")}</p></div>
-            <div class="age-box">${escapeHtml(potentialAge)} <br><p class="text-p">${t("Rs_PotentialAge")}</p></div>
-          </div>
-        </div>
-        <p style="margin-top: 15px; font-size: 13px;">${t("Rs_HealthyHabitsParagraph")}</p>
-        <div class="disclaimer">
-          <strong>${t("Rs_MedicalDisclaimerTitle")}</strong>
-          <p>${t("Rs_MedicalDisclaimerText")}</p>
-        </div>
-        <div class="recommendations">
-          <h3>${t("Rs_Recommendations")}</h3>
-          ${generateRecommendationsHTML}
-        </div>
-        <div class="sources">
-          <h3>${t("Rs_MedicalSources")}</h3>
-          <ul>${generateCoreSourcesHTML}</ul>
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
+  // The report document for the PDF. It is built when the person taps Save or Share (not on every render) because the
+  // logo is read asynchronously. The layout lives in utils/reportHtml.ts: a print-first page that uses the full width
+  // of the paper and declares its own page size, margins and page numbers, so it does not depend on this screen's
+  // responsive layout, the window size, or the mobile styling used on screen. Source URLs stay left-to-right inside
+  // right-to-left text (see reportHtml.ts).
+  const buildPdfHtml = async (): Promise<string> =>
+    buildReportHtml({
+      language: reportLanguage,
+      direction: reportDirection,
+      // Chromium (the desktop app and browsers) honours @page; the iOS/Android print engines do not.
+      variant: Platform.OS === "web" ? "print" : "page",
+      logoDataUrl: await getReportLogoDataUrl(),
+      dateText: formatReportDate(route?.params?.reportDate, reportLanguage),
+      labels: {
+        documentTitle: t("healthReport"),
+        customizedFor: t("Rs_CustomizedReport"),
+        date: t("Fs_Date"),
+        gender: t("gender"),
+        age: t("age"),
+        height: t("height"),
+        weight: t("weight"),
+        yourHealthAge: t("Rs_YourHealthAge"),
+        versus: t("Rs_Versus", { defaultValue: "vs" }),
+        yourActualAge: t("Rs_YourActualAge"),
+        currentAge: t("Rs_CurrentAge"),
+        healthAge: t("Rs_HealthAge"),
+        potentialAge: t("Rs_PotentialAge"),
+        habitsParagraph: t("Rs_HealthyHabitsParagraph"),
+        disclaimerTitle: t("Rs_MedicalDisclaimerTitle"),
+        disclaimerText: t("Rs_MedicalDisclaimerText"),
+        recommendations: t("Rs_Recommendations"),
+        sources: t("Rs_MedicalSources"),
+        source: t("Rs_Source"),
+        logoAlt: "Health Expo Resources",
+      },
+      person: {
+        name: userName,
+        gender: String(userGender ?? "NA"),
+        age: String(userAge),
+        height: String(userHeight),
+        weight: String(userWeight),
+      },
+      summary: {
+        actualAge: String(userAge),
+        healthAge: String(healthAge ?? ""),
+        potentialAge: String(potentialAge ?? ""),
+      },
+      recommendations: recommendations.map((rec) => ({
+        title: t(rec.title),
+        description: t(rec.description),
+        sourceUrl: rec.citations_link,
+      })),
+      sources: CORE_MEDICAL_SOURCES.map((rawSource) => {
+        const source = getLocalizedSource(rawSource, t);
+        return { title: source.title, description: source.description, url: source.url };
+      }),
+    });
 
   // F7: Removed log containing height measurement (health data)
 
@@ -608,10 +451,11 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     };
 
     try {
+      const html = await buildPdfHtml();
       const exportReport = action === "save" ? saveReportPdf : shareReportPdf;
       const outcome = await exportReport(
         {
-          html: reportHtml,
+          html,
           fileName: safePdfName,
           title: t("healthReport"),
           // Desktop only: text for its native "saved" confirmation (file name, folder, Show in Finder).

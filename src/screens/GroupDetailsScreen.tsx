@@ -623,6 +623,7 @@ const [isModalVisible, setModalVisible] = React.useState(false);
                         age: reportDetails.age,
                         answers: answersArray,
                         reportId: val.id,
+                        reportDate: val.date,
                         reportData: {
                           name: reportDetails.name,
                           height: reportDetails.height,
