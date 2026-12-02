@@ -141,6 +141,10 @@ const resources = {
       Rs_CurrentAge: "Current Age",
       Rs_HealthAge: "Health Age",
       Rs_PotentialAge: "Potential Age",
+      // Shown instead of a number when the Health Age table has no row for the person's age (it ends at 80).
+      Rs_AgeUnavailable: "Not available",
+      healthAgeBeyondTable:
+        "Health Age and Potential Age are calculated for ages up to {{max}}. You can still complete the assessment; those two figures will show as not available.",
       Rs_HealthyHabitsParagraph:
         "Several large research studies, including the well-known Alameda County Study and the Adventist Health Studies reveal a strong correlation between the health habits listed below and one’s risk of disease/death. Individuals practicing all of these healthy habits may influence their longevity by nearly 30 years.",
       Rs_MedicalDisclaimerTitle: "Medical Disclaimer",
@@ -14973,6 +14977,12 @@ const validationMessages: Record<string, Record<string, string>> = {
     fieldRequired: "{{field}} is required.",
     nameInvalid: "Name must start with a letter and cannot be numbers only.",
     ageRange: "Age must be between {{min}} and {{max}}.",
+    // Input limits only: they say what can be recorded, never that a reading inside them is normal or safe. Other languages
+    // use these English messages until they are translated (every bundle starts from this table).
+    systolicRange: "Enter a whole-number systolic reading from {{min}} to {{max}} mmHg.",
+    diastolicRange: "Enter a whole-number diastolic reading from {{min}} to {{max}} mmHg.",
+    glucoseMgRange: "Enter a whole-number glucose reading from {{min}} to {{max}} mg/dL.",
+    glucoseMmolRange: "Enter a glucose reading from {{min}} to {{max}} mmol/L (one decimal place).",
     heightFtInRequired: "Height (ft/in) is required.",
     selectOption: "Please select an option to continue.",
     completeQuestions: "Please complete all questions before proceeding.",

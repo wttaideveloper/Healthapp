@@ -32,6 +32,7 @@ import { isRTL } from "../components/utils/rtl";
 import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
 import { buildReportHtml, formatReportDate } from "../components/utils/reportHtml";
 import { getReportLogoDataUrl } from "../components/utils/reportLogo";
+import { formatAgeResult } from "../components/utils/ageResult";
 import {
   buildReportPdfFileName,
   buildSavedFileLabels,
@@ -209,6 +210,10 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const { answers } = route?.params;
   const reportId = route?.params?.reportId;
   const { healthAge, potentialAge } = route?.params?.reportData;
+  // Health Age and Potential Age come from a table that ends at age 80. For an older age they are null: say "Not available"
+  // instead of printing "null" or leaving the box empty.
+  const healthAgeText = formatAgeResult(healthAge, t("Rs_AgeUnavailable"));
+  const potentialAgeText = formatAgeResult(potentialAge, t("Rs_AgeUnavailable"));
 
   const userName = route?.params?.reportData?.name
     ? route.params.reportData.name
@@ -405,8 +410,8 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       },
       summary: {
         actualAge: String(userAge),
-        healthAge: String(healthAge ?? ""),
-        potentialAge: String(potentialAge ?? ""),
+        healthAge: healthAgeText,
+        potentialAge: potentialAgeText,
       },
       recommendations: recommendations.map((rec) => ({
         title: t(rec.title),
@@ -643,7 +648,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
             }}
           >
             <Font text={"Rs_YourHealthAge"}></Font>
-            <Font text={" " + healthAge + " "}></Font>
+            <Font text={" " + healthAgeText + " "}></Font>
             <Text style={{ fontFamily: "Poppins", fontSize: 16 }}>
               {t("Rs_Versus", { defaultValue: "VS" }) + " "}
             </Text>
@@ -665,7 +670,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
             </View>
             <View style={[styles.ageBox, styles.healthAgeBox]}>
               <Font
-                text={healthAge}
+                text={healthAgeText}
                 style={{ fontSize: 24, color: "#194959" }}
               ></Font>
               <Font
@@ -675,7 +680,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
             </View>
             <View style={styles.ageBox}>
               <Font
-                text={potentialAge}
+                text={potentialAgeText}
                 style={{ fontSize: 24, color: "#194959" }}
               ></Font>
               <Font

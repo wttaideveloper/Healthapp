@@ -40,6 +40,28 @@ import {
   useRouteDraft,
 } from "../components/utils/screenDraft";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  AGE_MAX_DIGITS,
+  BLOOD_PRESSURE_MAX_DIGITS,
+  GLUCOSE_MG_DL_MAX_DIGITS,
+  GLUCOSE_MMOL_WHOLE_MAX_DIGITS,
+  HEALTH_AGE_TABLE_MAX_AGE,
+  ageOptions as buildAgeOptions,
+  diastolicOptions as buildDiastolicOptions,
+  glucoseEntryForUnit,
+  glucoseMgOptions as buildGlucoseMgOptions,
+  isBeyondHealthAgeTable,
+  mmolPointOptions as buildMmolPointOptions,
+  mmolWholeOptions as buildMmolWholeOptions,
+  sanitizeSingleDigit,
+  sanitizeWholeNumber,
+  shouldAcceptWheelValue,
+  systolicOptions as buildSystolicOptions,
+  validateAge,
+  validateBloodPressure,
+  validateGlucose,
+  type GlucoseUnit,
+} from "../components/utils/assessmentRanges";
 
 type HealthAgeTestProps = DrawerScreenProps<DrawerParamList, "healthAgeTest">;
 
@@ -66,9 +88,17 @@ const createInitialFormValues = () => ({
   blood_glucose_mmol_points: "",
 });
 
+// The wheel lists are fixed by the input limits (assessmentRanges.ts), so they are built once rather than on every render.
+// The wheels and the typed boxes share those limits: whatever a wheel can land on is accepted, and a typed value outside
+// them is rejected with a message instead of being clamped.
+const AGE_OPTIONS = buildAgeOptions();
+const SYSTOLIC_OPTIONS = buildSystolicOptions();
+const DIASTOLIC_OPTIONS = buildDiastolicOptions();
+const GLUCOSE_MG_OPTIONS = buildGlucoseMgOptions();
+const GLUCOSE_MMOL_WHOLE_OPTIONS = buildMmolWholeOptions();
+const GLUCOSE_MMOL_POINT_OPTIONS = buildMmolPointOptions();
+
 const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
-  const MIN_AGE = 16;
-  const MAX_AGE = 80;
   const { t } = useTranslation();
   const { width, isWideLayout: isWebDesktop } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
@@ -142,6 +172,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   const [selectedWaistUnit, setSelectedWaistUnit] = useRouteDraft(draftKey, "selectedWaistUnit", "In");
   const [selectedGlucoseUnit, setSelectedGlucoseUnit] = useRouteDraft(draftKey, "selectedGlucoseUnit", "mg/dL");
   const [switchValue, setSwitchValue] = useRouteDraft(draftKey, "switchValue", "fasting");
+  // The unit the glucose value was last ENTERED in. A conversion shown after switching units is derived from it and never
+  // replaces it, so mg/dL -> mmol/L -> mg/dL returns exactly what was typed (see glucoseEntryForUnit).
+  const [glucoseSource, setGlucoseSource] = useRouteDraft<GlucoseUnit | null>(draftKey, "glucoseSource", null);
   const [pickerRefreshKey, setPickerRefreshKey] = React.useState(0);
   useDiscardDraftWhenRouteRemoved(navigation, draftKey, ASSESSMENT_DRAFT_GROUP);
   // The resume payload already applied, so the same params are not applied twice while they are
@@ -200,6 +233,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     if (prefill.selectedHeightUnit) setSelectedHeightUnit(prefill.selectedHeightUnit);
     if (prefill.selectedWeightUnit) setSelectedWeightUnit(prefill.selectedWeightUnit);
     if (prefill.selectedGlucoseUnit) setSelectedGlucoseUnit(prefill.selectedGlucoseUnit);
+    // What comes back is what was entered, in the unit that was selected when the form was left.
+    setGlucoseSource(prefill.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL");
     // "postMeals" is the toggle's own second option. "nonFasting" matched neither option, so the
     // toggle showed nothing selected after coming back from the questions (submitting was unaffected:
     // anything but "fasting" counts as post-meal).
@@ -215,7 +250,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   }, [route.params]);
   // const [selected, setSelectedWaistUnit] = React.useState("In");
 
-  const ageOptions = Array.from({ length: 65 }, (_, i) => (i + 16).toString());
+  const ageOptions = AGE_OPTIONS;
   const heightOptions = Array.from({ length: 8 }, (_, i) => i.toString());
   const heightOptionsInCm = Array.from({ length: 110 }, (_, i) =>
     (i + 120).toString()
@@ -243,21 +278,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   const waistOptionsCmPoints = Array.from({ length: 11 }, (_, i) =>
     i.toString()
   );
-  const bloodPressureOptionsSystolic = Array.from({ length: 90 }, (_, i) =>
-    (i + 70).toString()
-  );
-  const bloodPressureOptionsDiastolic = Array.from({ length: 90 }, (_, i) =>
-    (i + 50).toString()
-  );
-  const bloodGlucoseMgOptions = Array.from({ length: 150 }, (_, i) =>
-    (i + 50).toString()
-  );
-  const bloodGlucoseMmolOptions = Array.from({ length: 150 }, (_, i) =>
-    (i + 50).toString()
-  );
-  const bloodGlucoseMmolPointsOptions = Array.from({ length: 10 }, (_, i) =>
-    i.toString()
-  );
+  const bloodPressureOptionsSystolic = SYSTOLIC_OPTIONS;
+  const bloodPressureOptionsDiastolic = DIASTOLIC_OPTIONS;
+  const bloodGlucoseMgOptions = GLUCOSE_MG_OPTIONS;
+  // The whole-number wheel for mmol/L used to be the mg/dL list (50-199), which has no 5 or 6 or 7 - a real mmol/L reading
+  // could only be typed, never picked.
+  const bloodGlucoseMmolOptions = GLUCOSE_MMOL_WHOLE_OPTIONS;
+  const bloodGlucoseMmolPointsOptions = GLUCOSE_MMOL_POINT_OPTIONS;
   const questions =
     step == 1
       ? "whatIsYourName"
@@ -275,18 +302,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   ? "whatIsYourBloodPressure"
                   : "whatIsYourBloodGlucose";
 
-  const validateAgeValue = (rawAge: string): ValidationError | null => {
-    const trimmed = rawAge.trim();
-    if (!trimmed) return { key: "validation.fieldRequired", fieldKey: "age" };
-    if (!/^\d{1,2}$/.test(trimmed)) {
-      return { key: "validation.ageRange", values: { min: MIN_AGE, max: MAX_AGE } };
-    }
-    const numericAge = Number(trimmed);
-    if (Number.isNaN(numericAge) || numericAge < MIN_AGE || numericAge > MAX_AGE) {
-      return { key: "validation.ageRange", values: { min: MIN_AGE, max: MAX_AGE } };
-    }
-    return null;
-  };
+  const validateAgeValue = (rawAge: string): ValidationError | null => validateAge(rawAge);
 
   const validateStep = (targetStep: number): ValidationError | null => {
     if (targetStep === 1) {
@@ -334,21 +350,16 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     }
 
     if (targetStep === 7) {
-      if (!value.blood_pressure_sys.trim() || !value.blood_pressure_dia.trim()) {
-        return { key: "validation.fieldRequired", fieldKey: "bloodPressure" };
-      }
-      return null;
+      // Each number is judged on its own range. These are the limits of what can be recorded, not healthy ranges.
+      return validateBloodPressure(value.blood_pressure_sys, value.blood_pressure_dia);
     }
 
     if (targetStep === 8) {
-      if (selectedGlucoseUnit === "mg/dL") {
-        if (!value.blood_glucose_mg.trim()) return { key: "validation.fieldRequired", fieldKey: "bloodGlucoseLevel" };
-      } else {
-        if (!value.blood_glucose_mmol.trim() || !value.blood_glucose_mmol_points.trim()) {
-          return { key: "validation.fieldRequired", fieldKey: "bloodGlucoseLevel" };
-        }
-      }
-      return null;
+      return validateGlucose(selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL", {
+        mg: value.blood_glucose_mg,
+        mmolWhole: value.blood_glucose_mmol,
+        mmolPoint: value.blood_glucose_mmol_points,
+      });
     }
 
     return null;
@@ -368,6 +379,36 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     const message = getValidationMessage(error);
     setStepError(error);
     Alert.alert(t("validation.title"), message, [{ text: t("Fs_Close") }]);
+  };
+
+  /**
+   * Switching glucose units shows the reading that was entered in the other unit, converted (mg/dL = mmol/L x 18, one
+   * decimal place for mmol/L). The converted number is only displayed: the original stays as entered, so switching back
+   * returns exactly what was typed instead of a round-tripped, re-rounded value.
+   */
+  const handleGlucoseUnitChange = (unit: string) => {
+    const target: GlucoseUnit = unit === "mmol/L" ? "mmol/L" : "mg/dL";
+    if (target === selectedGlucoseUnit) return;
+
+    const activeHasValue =
+      selectedGlucoseUnit === "mmol/L" ? Boolean(value.blood_glucose_mmol) : Boolean(value.blood_glucose_mg);
+    const source: GlucoseUnit | null =
+      glucoseSource ?? (activeHasValue ? (selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL") : null);
+
+    const next = glucoseEntryForUnit(
+      target,
+      { mg: value.blood_glucose_mg, mmolWhole: value.blood_glucose_mmol, mmolPoint: value.blood_glucose_mmol_points },
+      source
+    );
+    setValue((prev) => ({
+      ...prev,
+      blood_glucose_mg: next.mg,
+      blood_glucose_mmol: next.mmolWhole,
+      blood_glucose_mmol_points: next.mmolPoint,
+    }));
+    if (glucoseSource === null && source !== null) setGlucoseSource(source);
+    setSelectedGlucoseUnit(target);
+    if (stepError) setStepError(null);
   };
 
   const renderItem = () => {
@@ -394,7 +435,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             value={value.age}
             type={"numeric"}
             onChangeText={(val) => {
-              const normalized = val.replace(/[^0-9]/g, "").slice(0, 2);
+              // Up to three digits: "100" is a valid age, and a two-digit cap made it impossible to type.
+              const normalized = sanitizeWholeNumber(val, AGE_MAX_DIGITS);
               setValue((prev) => ({ ...prev, age: normalized }));
               setSelectedAge(normalized);
               if (ageOptions.includes(normalized)) {
@@ -414,6 +456,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             }
             items={ageOptions.map((age) => ({ label: age, value: age }))}
             onChange={({ item }) => {
+              // Only real wheel movement writes: a remount reports where it was placed, which must not replace a typed age.
+              if (!shouldAcceptWheelValue(value.age, item.label, ageOptions, "25")) return;
               setSelectedAge(item.label);
               setValue((prev) => ({ ...prev, age: item.label }));
               if (stepError) setStepError(null);
@@ -444,6 +488,11 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               );
             }}
           />
+          {/* The Health Age table has no row above its last age, so the two age figures cannot be calculated there. Say
+              so up front; the assessment itself still completes. */}
+          {isBeyondHealthAgeTable(Number(value.age)) ? (
+            <Text style={[styles.stepNoteText, textAlign()]}>{t("healthAgeBeyondTable", { max: HEALTH_AGE_TABLE_MAX_AGE })}</Text>
+          ) : null}
         </>
       );
     } else if (step == 3) {
@@ -1373,11 +1422,14 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       keyboardType="numeric"
                       placeholderTextColor={"#b2b2b2"}
                       onChangeText={(val) => {
+                        // Digits only: a reading is a whole number of mmHg, never negative or fractional.
+                        const reading = sanitizeWholeNumber(val, BLOOD_PRESSURE_MAX_DIGITS);
                         setValue((prev) => ({
                           ...prev,
-                          blood_pressure_sys: val,
+                          blood_pressure_sys: reading,
                         }));
-                        refreshPickerIfValid(val, bloodPressureOptionsSystolic);
+                        refreshPickerIfValid(reading, bloodPressureOptionsSystolic);
+                        if (stepError) setStepError(null);
                       }}
                       style={[{ padding: 10 }]}
                     />
@@ -1396,11 +1448,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       keyboardType="numeric"
                       placeholderTextColor={"#b2b2b2"}
                       onChangeText={(val) => {
+                        const reading = sanitizeWholeNumber(val, BLOOD_PRESSURE_MAX_DIGITS);
                         setValue((prev) => ({
                           ...prev,
-                          blood_pressure_dia: val,
+                          blood_pressure_dia: reading,
                         }));
-                        refreshPickerIfValid(val, bloodPressureOptionsDiastolic);
+                        refreshPickerIfValid(reading, bloodPressureOptionsDiastolic);
+                        if (stepError) setStepError(null);
                       }}
                       style={[{ padding: 10 }]}
                     />
@@ -1446,12 +1500,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   label: age,
                   value: age,
                 }))}
-                onChange={({ item }) =>
+                onChange={({ item }) => {
+                  if (!shouldAcceptWheelValue(value.blood_pressure_sys, item.label, bloodPressureOptionsSystolic, "120")) return;
                   setValue((prev) => ({
                     ...prev,
                     blood_pressure_sys: item.label,
-                  }))
-                }
+                  }));
+                }}
                 renderItem={(props) => {
                   return (
                     <View
@@ -1498,12 +1553,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   label: age,
                   value: age,
                 }))}
-                onChange={({ item }) =>
+                onChange={({ item }) => {
+                  if (!shouldAcceptWheelValue(value.blood_pressure_dia, item.label, bloodPressureOptionsDiastolic, "80")) return;
                   setValue((prev) => ({
                     ...prev,
                     blood_pressure_dia: item.label,
-                  }))
-                }
+                  }));
+                }}
                 renderItem={(props) => {
                   return (
                     <View
@@ -1616,11 +1672,14 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         keyboardType="numeric"
                         placeholderTextColor={"#b2b2b2"}
                         onChangeText={(val) => {
+                          const reading = sanitizeWholeNumber(val, GLUCOSE_MG_DL_MAX_DIGITS);
                           setValue((prev) => ({
                             ...prev,
-                            blood_glucose_mg: val,
+                            blood_glucose_mg: reading,
                           }));
-                          refreshPickerIfValid(val, bloodGlucoseMgOptions);
+                          setGlucoseSource("mg/dL");
+                          refreshPickerIfValid(reading, bloodGlucoseMgOptions);
+                          if (stepError) setStepError(null);
                         }}
                         style={[{ padding: 10 }]}
                       />
@@ -1648,13 +1707,15 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         placeholder={"mmol"}
                         placeholderTextColor={"#b2b2b2"}
                         keyboardType="numeric" // Ensures only number keyboard
-                        // maxLength={1}
                         onChangeText={(val) => {
+                          const whole = sanitizeWholeNumber(val, GLUCOSE_MMOL_WHOLE_MAX_DIGITS);
                           setValue((prev) => ({
                             ...prev,
-                            blood_glucose_mmol: val,
+                            blood_glucose_mmol: whole,
                           }));
-                          refreshPickerIfValid(val, bloodGlucoseMmolOptions);
+                          setGlucoseSource("mmol/L");
+                          refreshPickerIfValid(whole, bloodGlucoseMmolOptions);
+                          if (stepError) setStepError(null);
                         }}
                         style={[{ padding: 10 }]}
                       />
@@ -1675,11 +1736,14 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         maxLength={1} // Restricts input to a single digit
                         onChangeText={(val) => {
                           // Allows only a single digit (0-9)
+                          const point = sanitizeSingleDigit(val);
                           setValue((prev) => ({
                             ...prev,
-                            blood_glucose_mmol_points: val,
+                            blood_glucose_mmol_points: point,
                           }));
-                          refreshPickerIfValid(val, bloodGlucoseMmolPointsOptions);
+                          setGlucoseSource("mmol/L");
+                          refreshPickerIfValid(point, bloodGlucoseMmolPointsOptions);
+                          if (stepError) setStepError(null);
                         }}
                         style={[{ padding: 10 }]}
                       />
@@ -1733,11 +1797,23 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     ? bloodGlucoseMgOptions.map((age) => ({ label: age, value: age }))
                     : bloodGlucoseMmolOptions.map((age) => ({ label: age, value: age }))
                 }
-                onChange={({ item }) =>
-                  selectedGlucoseUnit == "mg/dL"
-                    ? setValue((prev) => ({ ...prev, blood_glucose_mg: item.label }))
-                    : setValue((prev) => ({ ...prev, blood_glucose_mmol: item.label }))
-                }
+                onChange={({ item }) => {
+                  // The wheel also reports the position it was opened at. That is not something the person entered, so
+                  // it must not turn a converted value into an "entered" one (which would make a round trip drift), nor
+                  // replace a typed reading the wheel cannot show.
+                  const isMg = selectedGlucoseUnit == "mg/dL";
+                  const accepted = isMg
+                    ? shouldAcceptWheelValue(value.blood_glucose_mg, item.label, bloodGlucoseMgOptions, "100")
+                    : shouldAcceptWheelValue(value.blood_glucose_mmol, item.label, bloodGlucoseMmolOptions, "5");
+                  if (!accepted) return;
+                  setGlucoseSource(selectedGlucoseUnit == "mg/dL" ? "mg/dL" : "mmol/L");
+                  if (stepError) setStepError(null);
+                  if (selectedGlucoseUnit == "mg/dL") {
+                    setValue((prev) => ({ ...prev, blood_glucose_mg: item.label }));
+                  } else {
+                    setValue((prev) => ({ ...prev, blood_glucose_mmol: item.label }));
+                  }
+                }}
                 renderItem={(props) => {
                   return (
                     <View
@@ -1789,12 +1865,15 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       label: age,
                       value: age,
                     }))}
-                    onChange={({ item }) =>
+                    onChange={({ item }) => {
+                      if (!shouldAcceptWheelValue(value.blood_glucose_mmol_points, item.label, bloodGlucoseMmolPointsOptions, "4")) return;
+                      setGlucoseSource("mmol/L");
+                      if (stepError) setStepError(null);
                       setValue((prev) => ({
                         ...prev,
                         blood_glucose_mmol_points: item.label,
-                      }))
-                    }
+                      }));
+                    }}
                     renderItem={(props) => {
                       return (
                         <View
@@ -1829,7 +1908,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               title1="mg/dL"
               title2="mmol/L"
               style={{ width: "50%" }}
-              setValue={setSelectedGlucoseUnit}
+              setValue={handleGlucoseUnitChange}
               value={selectedGlucoseUnit}
             ></Switch>
           </View>
@@ -2145,6 +2224,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 setStepError(null);
                 setStep(1);
                 setSelectedAge("");
+                setGlucoseSource(null);
 
                 setValue({
                   name: "",
@@ -2338,6 +2418,12 @@ const styles = StyleSheet.create({
     color: "#B42318",
     fontSize: 13,
     fontWeight: "600",
+  },
+  stepNoteText: {
+    marginTop: 8,
+    color: "#475467",
+    fontSize: 13,
+    lineHeight: 18,
   },
   exitConfirmOverlay: {
     flex: 1,

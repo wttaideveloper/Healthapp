@@ -25,10 +25,23 @@ heightInMeters = (feet * 12 + inches) * 0.0254;
   // Calculate BMI
   const bmi = weightInKg / (heightInMeters * heightInMeters);
 
-  // Determine BMI category
+  // A height or weight that does not give a real BMI has no category to suggest (the person chooses one themselves).
+  if (!Number.isFinite(bmi) || bmi <= 0) return null;
+
+  return bmiCategory(bmi);
+};
+
+/**
+ * The weight category for a finite, positive BMI (CDC adult categories: under 18.5, 18.5 to under 25, 25 to under 30, 30 and over).
+ *
+ * The bands are contiguous. They used to be `< 24.9` and `>= 25`, which sent every BMI from 24.9 up to (not including) 25
+ * - for example 24.93 - to "severelyOverweight", and `< 29.9` then ended the "moderately" band early. BMI is a decimal, so
+ * the value between the bands has to belong to one of them.
+ */
+export const bmiCategory = (bmi: number): { text: string; points: number } => {
   if (bmi < 18.5) return { text: "underweight", points: 0 };
-  if (bmi >= 18.5 && bmi < 24.9) return { text: "healthyWeight", points: 1 };
-  if (bmi >= 25 && bmi < 29.9) return { text: "moderatelyOverweight", points: 0 };
+  if (bmi < 25) return { text: "healthyWeight", points: 1 };
+  if (bmi < 30) return { text: "moderatelyOverweight", points: 0 };
   return { text: "severelyOverweight", points: 0 };
 };
 

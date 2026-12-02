@@ -21,7 +21,11 @@ import {
   calculateHealthAge,
   readExcelFile,
 } from "../components/utils/readExcel";
-import { calculateBMI } from "../components/utils/BmiCalculation";
+import {
+  chooseAnswer,
+  isOptionSelected,
+  isQuestionAnswered,
+} from "../components/utils/weightCategory";
 import { useTranslation } from "react-i18next";
 import { flipIcon, forwardIcon, textAlign } from "../components/utils/rtl";
 import { getQuestionSourceUrl } from "../components/utils/medicalSources";
@@ -215,24 +219,17 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
     if (questionError) {
       setQuestionError(null);
     }
-    setSelectedAnswers((prev) => {
-      const filteredAnswers = prev.filter((answer) => answer.questionId !== Id);
-      return [
-        ...filteredAnswers,
-        { questionId: Id, text: selectedOption, points: points },
-      ];
-    });
+    // The only place an answer is ever set: the person tapping an option. Nothing is pre-selected for any question,
+    // including "How is your weight?".
+    setSelectedAnswers((prev) => chooseAnswer(prev, Id, { text: selectedOption, points }));
   };
 
   const handleNext = () => {
     const currentQuestionId = questionsData[currentIndex].id;
 
-    // Check if current question is answered
-    const isAnswered = selectedAnswers.some(
-      (answer) => answer.questionId === currentQuestionId
-    );
-
-    if (!isAnswered) {
+    // Every question is mandatory, "How is your weight?" included: nothing is answered for the person, so Next stays
+    // blocked (with the same message as every other question) until they tap an option.
+    if (!isQuestionAnswered(selectedAnswers, currentQuestionId)) {
       const error = { key: "validation.selectOption" };
       setQuestionError(error);
       if (Platform.OS !== "web") {
@@ -251,40 +248,8 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
       }
     }
     if (currentIndex < questionsData.length - 1) {
-      const nextQuestion = questionsData[currentIndex + 1];
-
-      if (nextQuestion.question === "howIsWeight") {
-        console.log("check1");
-        // console.log(route.params.weight, route.params.height, "weight,height");
-        console.log(route.params.weightValue, route.params.heightValue, "weight,height");
-
-        const bmiAnswer = calculateBMI(
-          route?.params?.weightValue,
-          route?.params?.selectedWeightUnit,
-          route?.params?.heightValue,
-          route?.params?.selectedHeightUnit
-        );
-        console.log(bmiAnswer, "bmianswer");
-
-        if (bmiAnswer) {
-          console.log("check2");
-          setSelectedAnswers((prev) => {
-            const alreadyExists = prev.some(
-              (answer) => answer.questionId === nextQuestion.id
-            );
-
-            if (alreadyExists) {
-              return prev; // Don't add anything if questionId already exists
-            }
-
-            return [...prev, { questionId: nextQuestion.id, ...bmiAnswer }];
-          });
-
-          setCurrentIndex(currentIndex + 1); // Skip manual selection
-          return;
-        }
-      }
-
+      // Moving on only changes which question is shown. It never adds, changes or removes an answer: in particular the
+      // weight question is not filled in from the BMI, so it opens with no option selected.
       setCurrentIndex(currentIndex + 1);
     } else {
       // Calculate total score when quiz ends
@@ -438,9 +403,10 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
 
         {/*
           Apple Guideline 1.4.1: every question that carries medical guidance
-          shows its source inline. The weight question is auto-classified from
-          the user's BMI, so its citation (CDC adult BMI categories) is the one
-          Apple specifically asked for in the profile-creation flow.
+          shows its source inline. The weight question is answered by the user
+          themselves (nothing is pre-selected from their BMI), and its citation
+          (CDC adult BMI categories) is the one Apple specifically asked for in
+          the profile-creation flow. It stays shown.
         */}
         {questionSourceUrl ? (
           <TouchableOpacity
@@ -465,8 +431,6 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
             {console.log(item, "item")}
             <Button
               onPress={() => {
-                if (questionsData[currentIndex].question === "howIsWeight")
-                  return;
                 setQuestionsText(item.text);
                 handleSelectAnswer(
                   questionsData[currentIndex].id,
@@ -474,12 +438,8 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
                   item.points
                 );
               }}
-              disabled={
-                !selectedAnswers.some(
-                  (answers) =>
-                    answers.text == item.text && answers.questionId == item.id
-                )
-              }
+              // `disabled` is this Button's "not selected" look, not a block on pressing it: every option is tappable.
+              disabled={!isOptionSelected(selectedAnswers, item.id, item.text)}
               title={item.text}
               style={styles.option}
             ></Button>
