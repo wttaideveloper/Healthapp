@@ -3,6 +3,7 @@ import { Linking } from "react-native";
 import { apiRequest, getApiRoot } from "./api";
 import { assertPurchaseIdentity, type PurchaseIdentity } from "./purchaseAuth";
 import { openBillingPageInDesktopBrowser } from "./desktopBilling";
+import { isSubscriptionCacheForAccount } from "./reportSyncPolicy";
 
 export type { PurchaseIdentity } from "./purchaseAuth";
 
@@ -103,8 +104,8 @@ const normalizeBackendStatus = (payload: unknown): SubscriptionStatus | null => 
   };
 };
 
-const cacheSubscriptionStatus = async (status: SubscriptionStatus): Promise<void> => {
-  await AsyncStorage.setItem(SUB_STATUS_STORAGE_KEY, JSON.stringify(status));
+const cacheSubscriptionStatus = async (status: SubscriptionStatus, accountId?: string | null): Promise<void> => {
+  await AsyncStorage.setItem(SUB_STATUS_STORAGE_KEY, JSON.stringify({ ...status, accountId: accountId ?? null }));
 };
 
 const getStripeReturnUrls = (): { successUrl?: string; cancelUrl?: string; returnUrl?: string } => {
@@ -138,7 +139,7 @@ export const syncRevenueCatUser = async (): Promise<void> => {
   return;
 };
 
-export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus> => {
+export const verifySubscriptionStatusSafe = async (accountId?: string | null): Promise<SubscriptionStatus> => {
   try {
     const cached = await AsyncStorage.getItem(SUB_STATUS_STORAGE_KEY);
     if (!cached) {
@@ -154,7 +155,12 @@ export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus
       providerStatus?: string | null;
       workspace?: SubscriptionStatus["workspace"];
       individual?: SubscriptionStatus["individual"];
+      accountId?: string | null;
     };
+
+    if (accountId !== undefined && !isSubscriptionCacheForAccount(parsed.accountId, accountId)) {
+      return { isValid: false, autoRenewing: false, expiryDate: null };
+    }
 
     return {
       isValid: Boolean(parsed.isValid),
@@ -172,7 +178,9 @@ export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus
 };
 
 export const verifySubscriptionStatusBackend = async (
-  accessToken: string
+  accessToken: string,
+  accountId?: string | null,
+  shouldCacheStatus: () => boolean = () => true
 ): Promise<SubscriptionStatus | null> => {
   try {
     if (!getApiRoot() || !accessToken) {
@@ -190,7 +198,7 @@ export const verifySubscriptionStatusBackend = async (
       return null;
     }
 
-    await cacheSubscriptionStatus(status);
+    if (shouldCacheStatus()) await cacheSubscriptionStatus(status, accountId);
     return status;
   } catch {
     return null;
@@ -225,13 +233,23 @@ export const restorePurchases = async (identity?: PurchaseIdentity): Promise<nev
   throw new Error("Restore is not supported on web.");
 };
 
-export const syncRevenueCatStatusToBackend = async (): Promise<SubscriptionStatus | null> => null;
+export const syncRevenueCatStatusToBackend = async (
+  _accessToken?: string,
+  _appUserId?: string | null,
+  _action?: "purchase" | "restore" | "status_check",
+  _shouldCacheStatus?: () => boolean
+): Promise<SubscriptionStatus | null> => null;
 
 // Store purchases do not exist on web (Stripe is confirmed by the Purchase screen's own polling), so there is nothing to
 // confirm. These keep the module shape identical to purchase.ts for the screens shared with native.
 export type { ConfirmationOutcome } from "./purchaseConfirmation";
 
-export const confirmSubscriptionWithBackend = async (): Promise<{
+export const confirmSubscriptionWithBackend = async (
+  _accessToken?: string,
+  _action?: "purchase" | "restore" | "status_check",
+  _onWaiting?: () => void,
+  _accountId?: string | null
+): Promise<{
   outcome: { kind: "no_purchase" };
   status: SubscriptionStatus | null;
 }> => ({ outcome: { kind: "no_purchase" }, status: null });

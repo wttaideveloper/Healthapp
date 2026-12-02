@@ -132,7 +132,7 @@ export type PendingMutation = {
   updatedAt: string;
 };
 
-export type ReportSyncStatus = "idle" | "syncing" | "synced" | "pending" | "offline" | "error" | "conflict";
+export type ReportSyncStatus = "idle" | "syncing" | "synced" | "pending" | "offline" | "error" | "conflict" | "premium_required" | "restricted";
 
 export type ReportSyncSnapshot = {
   accountId: string | null;

@@ -160,7 +160,12 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
       // Re-attach the store's purchases to this account's RevenueCat customer, then let the backend verify. What this
       // device reports is not trusted either way: the backend's answer decides (the same path as the Purchase screen).
       await restorePurchases(identity);
-      const { outcome } = await confirmSubscriptionWithBackend(identity.accessToken as string, "restore");
+      const { outcome } = await confirmSubscriptionWithBackend(
+        identity.accessToken as string,
+        "restore",
+        undefined,
+        identity.userId
+      );
       await refreshSubscription(true).catch((refreshError) =>
         logStoreError("restoreModalRefresh", refreshError)
       );

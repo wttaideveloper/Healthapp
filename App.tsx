@@ -164,8 +164,8 @@ const App: React.FC = () => {
             {/* App update check: background only, renders no UI and blocks nothing. */}
             <UpdateCheckProvider>
             <AuthProvider>
-              <ReportSyncProvider>
               <SubscriptionProvider>
+              <ReportSyncProvider>
                 <NavigationContainer
                   ref={navigationRef}
                   linking={linking}
@@ -176,8 +176,8 @@ const App: React.FC = () => {
                   <AccountChangeNavigationReset navigationRef={navigationRef} />
                   <GuestHistoryTransferPrompt />
                 </NavigationContainer>
-              </SubscriptionProvider>
               </ReportSyncProvider>
+              </SubscriptionProvider>
             </AuthProvider>
             {/* One update notice for the whole app, above every screen; never blocks anything. */}
             <UpdateNotice />

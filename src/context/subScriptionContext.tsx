@@ -16,6 +16,7 @@ import { Platform } from "react-native";
 
 interface SubscriptionContextProps {
     isSubscribed: boolean;
+    entitlementAccountId: string | null;
     autoRenewing: boolean;
     expiryDate: Date | null;
     subscriptionSource: "none" | "iap" | "workspace" | "stripe" | "mixed";
@@ -35,6 +36,7 @@ interface SubscriptionContextProps {
 
 const SubscriptionContext = createContext<SubscriptionContextProps>({
     isSubscribed: false,
+    entitlementAccountId: null,
     autoRenewing: false,
     expiryDate: null,
     subscriptionSource: "none",
@@ -49,8 +51,11 @@ interface ProviderProps {
 
 export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
     const { accessToken, user, isHydrated: isAuthHydrated, authStatus } = useAuth();
+    const currentIdentityRef = React.useRef({ userId: user?.id ?? null, accessToken });
+    currentIdentityRef.current = { userId: user?.id ?? null, accessToken };
     const lastUserIdRef = React.useRef<string | null>(null);
     const [isSubscribed, setIsSubscribed] = useState(false);
+    const [entitlementAccountId, setEntitlementAccountId] = useState<string | null>(null);
     const [autoRenewing, setAutoRenewing] = useState(false);
     const [expiryDate, setExpiryDate] = useState<Date | null>(null);
     const [subscriptionSource, setSubscriptionSource] = useState<"none" | "iap" | "workspace" | "stripe" | "mixed">("none");
@@ -58,8 +63,12 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
     const [workspace, setWorkspace] = useState<SubscriptionContextProps["workspace"]>(null);
 
     const refreshSubscription = useCallback(async (forceLive = false) => {
+        const requestedIdentity = { userId: user?.id ?? null, accessToken };
+        const isRequestedIdentityCurrent = () =>
+            currentIdentityRef.current.userId === requestedIdentity.userId &&
+            currentIdentityRef.current.accessToken === requestedIdentity.accessToken;
         // Backend entitlement is the gate. Cached-first keeps the UI responsive.
-        let result = await verifySubscriptionStatusSafe();
+        let result = await verifySubscriptionStatusSafe(user?.id ?? null);
         // false when a signed-in account's access could not be read from the backend this time (offline, server down).
         let backendReachable = true;
         if (forceLive) {
@@ -72,13 +81,22 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
                     try {
                         await initIAP();
                         await syncRevenueCatUser(user?.id ?? null);
-                        await syncRevenueCatStatusToBackend(accessToken, user?.id ?? null, "status_check");
+                        await syncRevenueCatStatusToBackend(
+                            accessToken,
+                            user?.id ?? null,
+                            "status_check",
+                            isRequestedIdentityCurrent
+                        );
                     } catch (error) {
                         logStoreError("subscription-refresh", error);
                     }
                 }
 
-                const backendResult = await verifySubscriptionStatusBackend(accessToken);
+                const backendResult = await verifySubscriptionStatusBackend(
+                    accessToken,
+                    user?.id ?? null,
+                    isRequestedIdentityCurrent
+                );
                 backendReachable = backendResult !== null;
                 // Not being able to ask is not an answer. Keep what the backend last confirmed (it stops at its own end
                 // date, see verifySubscriptionStatusSafe) instead of switching a paying customer to the free tier.
@@ -153,6 +171,14 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
                                 ? "iap"
                                 : "none";
 
+        // A late response from the prior signed-in account must not replace the current
+        // account's entitlement state, even if its backend request completed last.
+        if (
+            !isRequestedIdentityCurrent()
+        ) {
+            return;
+        }
+
         setIsSubscribed((prev) => (prev === mergedIsValid ? prev : mergedIsValid));
         setAutoRenewing((prev) => (prev === mergedAutoRenewing ? prev : mergedAutoRenewing));
         setSubscriptionSource((prev) => (prev === source ? prev : source));
@@ -170,6 +196,9 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
             }
             return mergedExpiry;
         });
+        // Only a live refresh associates the cached/backend result with this identity.
+        // This prevents the prior account's entitlement from authorizing sync during a switch.
+        if (forceLive) setEntitlementAccountId(user?.id ?? null);
     }, [accessToken, user?.id]);
 
     useEffect(() => {
@@ -194,7 +223,9 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
             if (lastUserIdRef.current !== currentUserId) {
                 // Reset cached/backed values when switching accounts to avoid cross-user stale premium UI.
                 await clearCachedSubscriptionStatus();
+                if (currentIdentityRef.current.userId !== currentUserId) return;
                 setIsSubscribed(false);
+                setEntitlementAccountId(null);
                 setAutoRenewing(false);
                 setExpiryDate(null);
                 setSubscriptionSource("none");
@@ -235,6 +266,7 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
     const contextValue = useMemo(
         () => ({
             isSubscribed,
+            entitlementAccountId,
             autoRenewing,
             expiryDate,
             subscriptionSource,
@@ -244,6 +276,7 @@ export const SubscriptionProvider: React.FC<ProviderProps> = ({ children }) => {
         }),
         [
             isSubscribed,
+            entitlementAccountId,
             autoRenewing,
             expiryDate,
             subscriptionSource,

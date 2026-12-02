@@ -730,15 +730,27 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
             reportSync.status === "syncing" ||
             reportSync.status === "conflict"
           }
-          onPress={() => void reportSync.syncNow().then(() => fetchReports(true))}
+          onPress={() => {
+            if (reportSync.status === "premium_required" ||
+              ((reportSync.status === "synced" || reportSync.status === "idle") &&
+                reportSync.entitlementChecked && !reportSync.canSyncHistory)) {
+              navigation.navigate("Purchase");
+              return;
+            }
+            void reportSync.syncNow().then(() => fetchReports(true));
+          }}
           style={styles.syncBanner}
         >
           {reportSync.status === "syncing" ? <ActivityIndicator size="small" color="#0B9FD4" /> : null}
           <Text style={styles.syncBannerText}>
             {reportSync.status === "syncing"
               ? "Syncing reports…"
-              : reportSync.status === "synced"
-                ? "Reports synced"
+              : reportSync.status === "premium_required" || reportSync.status === "restricted"
+                ? reportSync.message || "Upgrade to Pro to sync full report history. Your saved reports remain on this device."
+                : reportSync.status === "synced"
+                ? reportSync.entitlementChecked && !reportSync.canSyncHistory
+                  ? "Today's reports sync. Upgrade to Pro to sync full report history."
+                  : "Reports synced"
                 : reportSync.status === "conflict"
                   ? "A report changed on another device. Your local copy was preserved for review."
                   : reportSync.status === "offline"
@@ -747,7 +759,9 @@ const HistoryScreen: React.FC<NavigationProps> = () => {
                       ? "Report sync failed. Tap to retry."
                       : reportSync.pendingCount > 0
                         ? `${reportSync.pendingCount} change${reportSync.pendingCount === 1 ? "" : "s"} waiting to sync`
-                        : "Tap to sync reports"}
+                        : reportSync.entitlementChecked && !reportSync.canSyncHistory
+                          ? "Today's reports sync. Upgrade to Pro to sync full report history."
+                          : "Tap to sync reports"}
           </Text>
         </TouchableOpacity>
       ) : null}

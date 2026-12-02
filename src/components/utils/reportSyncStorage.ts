@@ -13,6 +13,7 @@ import type {
   ReportSyncMutation,
 } from "./reportSyncTypes";
 import { validateReportSyncMutation } from "./reportSyncValidation";
+import { canUploadReportMutation } from "./reportSyncPolicy";
 import {
   commitWebReportStorageValuesUnlocked,
   withWebReportStorageLock,
@@ -398,7 +399,11 @@ const mutationPriority = (mutation: ReportSyncMutation): number => {
   return 3;
 };
 
-export const getPendingMutations = async (accountId: string, limit = 100): Promise<PendingMutation[]> => {
+export const getPendingMutations = async (
+  accountId: string,
+  limit = 100,
+  includePremiumOnly = true
+): Promise<PendingMutation[]> => {
   if (isWeb) {
     return withWebReportStorageLock(async () => {
       const queue = safeArray(await AsyncStorage.getItem(WEB_QUEUE_KEY)) as PendingMutation[];
@@ -424,6 +429,7 @@ export const getPendingMutations = async (accountId: string, limit = 100): Promi
         .filter((entry) =>
           entry.accountId === accountId &&
           entry.state === "pending" &&
+          (includePremiumOnly || canUploadReportMutation(false, entry.mutation)) &&
           !conflictedEntities.has(entityIdOf(entry.mutation))
         )
         .sort((a, b) => mutationPriority(a.mutation) - mutationPriority(b.mutation) || a.createdAt.localeCompare(b.createdAt))
@@ -465,9 +471,26 @@ export const getPendingMutations = async (accountId: string, limit = 100): Promi
       .map((entry) => entityIdOf(entry.mutation))
   );
   return entries
-    .filter((entry) => entry.state === "pending" && !conflictedEntities.has(entityIdOf(entry.mutation)))
+    .filter((entry) => entry.state === "pending" &&
+      (includePremiumOnly || canUploadReportMutation(false, entry.mutation)) &&
+      !conflictedEntities.has(entityIdOf(entry.mutation)))
     .sort((a, b) => mutationPriority(a.mutation) - mutationPriority(b.mutation) || a.createdAt.localeCompare(b.createdAt))
     .slice(0, limit);
+};
+
+export const hasPendingPremiumOnlyMutation = async (accountId: string): Promise<boolean> => {
+  if (isWeb) {
+    return withWebReportStorageLock(async () => {
+      const queue = safeArray(await AsyncStorage.getItem(WEB_QUEUE_KEY)) as PendingMutation[];
+      return queue.some((entry) => entry.accountId === accountId && entry.state === "pending" && entry.mutation.type === "report.update");
+    });
+  }
+  const db = await waitForDatabase();
+  const row = await db.getFirstAsync<{ present: number }>(
+    `SELECT 1 AS present FROM report_sync_mutations WHERE account_id=? AND operation='report.update' AND state='pending' LIMIT 1`,
+    accountId
+  );
+  return Boolean(row);
 };
 
 export const getPullCursor = async (accountId: string): Promise<string> => {

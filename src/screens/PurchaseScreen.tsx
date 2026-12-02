@@ -309,8 +309,11 @@ const PurchaseScreen: React.FC = () => {
   const runBackendConfirmation = async (action: ConfirmAction) => {
     setConfirmNotice(action === "purchase" ? "confirming" : null);
     try {
-      const { outcome } = await confirmSubscriptionWithBackend(identity.accessToken as string, action, () =>
-        setConfirmNotice("confirming")
+      const { outcome } = await confirmSubscriptionWithBackend(
+        identity.accessToken as string,
+        action,
+        () => setConfirmNotice("confirming"),
+        identity.userId
       );
       await refreshSubscription(true).catch((refreshError) => logStoreError("confirm-refresh", refreshError));
 

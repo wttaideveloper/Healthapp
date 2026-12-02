@@ -48,7 +48,7 @@ const PurchaseScreenWeb: React.FC = () => {
         workspace,
         refreshSubscription,
     } = useSubscription();
-    const { accessToken } = useAuth();
+    const { accessToken, user } = useAuth();
     // Stripe checkout is created for, and the subscription tied to, the signed-in account. A guest
     // gets the way to sign in instead (and the service refuses a guest too).
     const { canPurchase, identity, goToSignIn } = usePurchaseGate();
@@ -90,10 +90,10 @@ const PurchaseScreenWeb: React.FC = () => {
             return null;
         }
 
-        const status = await verifySubscriptionStatusBackend(accessToken);
+        const status = await verifySubscriptionStatusBackend(accessToken, user?.id ?? null);
         await refreshSubscription(true);
         return status;
-    }, [accessToken, refreshSubscription]);
+    }, [accessToken, refreshSubscription, user?.id]);
 
     const pollStripeEntitlement = React.useCallback(async () => {
         if (!accessToken || typeof window === "undefined") return;

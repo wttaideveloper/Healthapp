@@ -6,6 +6,7 @@ import {
   bootstrapOwnedLocalData,
   getLastSyncedAt,
   getPendingMutations,
+  hasPendingPremiumOnlyMutation,
   getPullCursor,
   getQueueCounts,
   markMutationBatchConflict,
@@ -13,8 +14,14 @@ import {
   recordMutationAttemptFailure,
 } from "./reportSyncStorage";
 import type { ReportSyncSnapshot } from "./reportSyncTypes";
+import {
+  classifyReportSyncFailure,
+  isCurrentReportSyncSession,
+  shouldPullFullReportFeed,
+  shouldRetryReportSyncFailure,
+} from "./reportSyncPolicy";
 
-type SyncSession = { accountId: string; accessToken: string; generation: number };
+type SyncSession = { accountId: string; accessToken: string; premiumAccess: boolean; generation: number };
 type Listener = (snapshot: ReportSyncSnapshot) => void;
 
 let generation = 0;
@@ -39,9 +46,7 @@ const publish = (next: Partial<ReportSyncSnapshot>) => {
 };
 
 const isCurrent = (candidate: SyncSession): boolean =>
-  session?.accountId === candidate.accountId &&
-  session?.accessToken === candidate.accessToken &&
-  session?.generation === candidate.generation;
+  isCurrentReportSyncSession(session, candidate);
 
 const refreshCounts = async (accountId: string) => {
   const counts = await getQueueCounts(accountId);
@@ -74,20 +79,20 @@ const scheduleRetry = (candidate: SyncSession) => {
 
 const runSync = async (candidate: SyncSession): Promise<void> => {
   publish({ accountId: candidate.accountId, status: "syncing", message: null });
-  let activeBatch = await getPendingMutations(candidate.accountId, 100);
+  let activeBatch = await getPendingMutations(candidate.accountId, 100, candidate.premiumAccess);
   try {
     // Mark eligible pre-sync local rows as pending before the first pull so an
     // equal server ID becomes a controlled conflict instead of overwriting the
     // local-only report. Nothing is uploaded until after the pull completes.
     await bootstrapOwnedLocalData(candidate.accountId);
-    await pullAll(candidate);
+    if (shouldPullFullReportFeed(candidate.premiumAccess)) await pullAll(candidate);
     if (!isCurrent(candidate)) return;
     // A second pass is harmless and catches explicit guest transfers or local
     // commits that completed while the pull was in flight.
     await bootstrapOwnedLocalData(candidate.accountId);
 
     while (isCurrent(candidate)) {
-      activeBatch = await getPendingMutations(candidate.accountId, 100);
+      activeBatch = await getPendingMutations(candidate.accountId, 100, candidate.premiumAccess);
       if (!activeBatch.length) break;
       try {
         const response = await pushReportMutations(
@@ -118,22 +123,49 @@ const runSync = async (candidate: SyncSession): Promise<void> => {
     }
 
     if (!isCurrent(candidate)) return;
-    await pullAll(candidate);
+    if (shouldPullFullReportFeed(candidate.premiumAccess)) await pullAll(candidate);
     if (!isCurrent(candidate)) return;
     const counts = await refreshCounts(candidate.accountId);
+    const premiumMutationPending = !candidate.premiumAccess && await hasPendingPremiumOnlyMutation(candidate.accountId);
     const lastSyncedAt = await getLastSyncedAt(candidate.accountId);
     retryDelayMs = 5_000;
     publish({
-      status: counts.conflicts ? "conflict" : counts.pending ? "pending" : "synced",
+      status: counts.conflicts ? "conflict" : premiumMutationPending ? "premium_required" : counts.pending ? "pending" : "synced",
       lastSyncedAt,
-      message: counts.conflicts ? "A report change needs your attention." : null,
+      message: counts.conflicts
+        ? "A report change needs your attention."
+        : premiumMutationPending
+          ? "Upgrade to Pro to sync report edits and full report history. Your saved reports remain on this device."
+          : null,
     });
   } catch (error) {
     if (!isCurrent(candidate)) return;
+    const failureKind = error instanceof ApiError
+      ? classifyReportSyncFailure(error)
+      : "retry";
+    if (failureKind === "premium_required" || failureKind === "forbidden") {
+      // A stale or revoked entitlement must not create a retry loop. Keep queued work and
+      // local reports intact; the next explicit entitlement refresh can start a new session.
+      if (failureKind === "premium_required" && session?.generation === candidate.generation) {
+        session = { ...candidate, premiumAccess: false };
+      }
+      const counts = await refreshCounts(candidate.accountId).catch(() => ({ pending: activeBatch.length, conflicts: 0 }));
+      publish({
+        status: failureKind === "premium_required" ? "premium_required" : "restricted",
+        pendingCount: counts.pending,
+        conflictCount: counts.conflicts,
+        message: failureKind === "premium_required"
+          ? "Upgrade to Pro to sync full report history or report edits. Your saved reports remain on this device."
+          : error.message || "This change is not available for this account. Your saved reports remain on this device.",
+      });
+      return;
+    }
     if (error instanceof ApiError && error.status === 409 && activeBatch.length) {
       await markMutationBatchConflict(candidate.accountId, activeBatch);
       // Fetch the winning server version, while the local conflicting value remains queued.
-      try { await pullAll(candidate); } catch { /* the conflict itself remains durable */ }
+      if (shouldPullFullReportFeed(candidate.premiumAccess)) {
+        try { await pullAll(candidate); } catch { /* the conflict itself remains durable */ }
+      }
       await refreshCounts(candidate.accountId);
       publish({ status: "conflict", message: "A newer report change exists on another device." });
       return;
@@ -146,7 +178,7 @@ const runSync = async (candidate: SyncSession): Promise<void> => {
       await recordMutationAttemptFailure(candidate.accountId, activeBatch, safeMessage).catch(() => undefined);
     }
     const counts = await refreshCounts(candidate.accountId).catch(() => ({ pending: activeBatch.length, conflicts: 0 }));
-    const offline = error instanceof ApiError && error.isNetworkError;
+    const offline = failureKind === "offline";
     publish({
       status: counts.conflicts ? "conflict" : offline ? "offline" : counts.pending ? "pending" : "error",
       message: counts.conflicts
@@ -155,12 +187,12 @@ const runSync = async (candidate: SyncSession): Promise<void> => {
           ? "Offline. Saved changes will sync automatically."
           : "Reports could not sync. Your local data is unchanged.",
     });
-    if (offline || counts.pending > 0) scheduleRetry(candidate);
+    if (shouldRetryReportSyncFailure(failureKind)) scheduleRetry(candidate);
   }
 };
 
 export const setReportSyncSession = (
-  next: { accountId: string; accessToken: string } | null
+  next: { accountId: string; accessToken: string; premiumAccess: boolean } | null
 ): void => {
   generation += 1;
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }

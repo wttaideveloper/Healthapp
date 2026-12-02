@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Linking, Platform } from "react-native";
 import type { CustomerInfo, PurchasesPackage } from "react-native-purchases";
 import { apiRequest, getApiRoot } from "./api";
+import { isSubscriptionCacheForAccount } from "./reportSyncPolicy";
 import { isMacCatalyst } from "./platform";
 import {
   PurchaseAuthRequiredError,
@@ -288,8 +289,8 @@ const normalizeBackendStatus = (payload: unknown): SubscriptionStatus | null => 
   };
 };
 
-const cacheSubscriptionStatus = async (status: SubscriptionStatus): Promise<void> => {
-  await AsyncStorage.setItem(SUB_STATUS_STORAGE_KEY, JSON.stringify(status));
+const cacheSubscriptionStatus = async (status: SubscriptionStatus, accountId?: string | null): Promise<void> => {
+  await AsyncStorage.setItem(SUB_STATUS_STORAGE_KEY, JSON.stringify({ ...status, accountId: accountId ?? null }));
 };
 
 let configuredRevenueCat = false;
@@ -624,7 +625,7 @@ export const ensureRevenueCatCustomer = async (identity: PurchaseIdentity): Prom
   await ensureRevenueCatIdentity(userId);
 };
 
-export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus> => {
+export const verifySubscriptionStatusSafe = async (accountId?: string | null): Promise<SubscriptionStatus> => {
   try {
     const cached = await AsyncStorage.getItem(SUB_STATUS_STORAGE_KEY);
     if (!cached) {
@@ -640,7 +641,14 @@ export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus
       providerStatus?: string | null;
       workspace?: SubscriptionStatus["workspace"];
       individual?: SubscriptionStatus["individual"];
+      accountId?: string | null;
     };
+
+    // Signed-in callers must never reuse an entitlement cache written for another account
+    // (or by an older app version that did not associate the cache with an account).
+    if (accountId !== undefined && !isSubscriptionCacheForAccount(parsed.accountId, accountId)) {
+      return { isValid: false, autoRenewing: false, expiryDate: null };
+    }
 
     const cachedExpiry = parsed.expiryDate ? new Date(parsed.expiryDate) : null;
     // A remembered "Pro" is only good until the end date the backend gave with it: offline, it must never
@@ -664,7 +672,9 @@ export const verifySubscriptionStatusSafe = async (): Promise<SubscriptionStatus
 };
 
 export const verifySubscriptionStatusBackend = async (
-  accessToken: string
+  accessToken: string,
+  accountId?: string | null,
+  shouldCacheStatus: () => boolean = () => true
 ): Promise<SubscriptionStatus | null> => {
   try {
     if (!getApiRoot() || !accessToken) {
@@ -682,7 +692,7 @@ export const verifySubscriptionStatusBackend = async (
       return null;
     }
 
-    await cacheSubscriptionStatus(status);
+    if (shouldCacheStatus()) await cacheSubscriptionStatus(status, accountId);
     return status;
   } catch (error) {
     console.error("Backend entitlement status fetch failed:", error);
@@ -955,8 +965,9 @@ const syncUnavailableReason = (): string | null => {
 
 export const syncRevenueCatStatusToBackend = async (
   accessToken: string,
-  _appUserId?: string | null,
-  action: RevenueCatSyncAction = "status_check"
+  appUserId?: string | null,
+  action: RevenueCatSyncAction = "status_check",
+  shouldCacheStatus: () => boolean = () => true
 ): Promise<SubscriptionStatus | null> => {
   if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
     return null;
@@ -981,7 +992,7 @@ export const syncRevenueCatStatusToBackend = async (
     const response = await postBackendSync(accessToken, action);
     const backendStatus = normalizeBackendStatus(response);
     if (backendStatus) {
-      await cacheSubscriptionStatus(backendStatus);
+      if (shouldCacheStatus()) await cacheSubscriptionStatus(backendStatus, appUserId);
     }
     return backendStatus;
   } catch (error) {
@@ -1008,7 +1019,8 @@ export type SubscriptionConfirmation = {
 export const confirmSubscriptionWithBackend = async (
   accessToken: string,
   action: ConfirmAction,
-  onWaiting?: () => void
+  onWaiting?: () => void,
+  accountId?: string | null
 ): Promise<SubscriptionConfirmation> => {
   if (!accessToken) {
     throw new PurchaseAuthRequiredError();
@@ -1034,7 +1046,7 @@ export const confirmSubscriptionWithBackend = async (
       ? normalizeBackendStatus(outcome.payload)
       : null;
   if (outcome.kind === "confirmed" && status) {
-    await cacheSubscriptionStatus(status);
+    await cacheSubscriptionStatus(status, accountId);
   }
   return { outcome, status: outcome.kind === "confirmed" ? status : null };
 };
