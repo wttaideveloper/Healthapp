@@ -154,8 +154,13 @@ test("branding is described as applying to printable forms only", () => {
   }
 });
 
-test("the price is not part of the translated copy (it comes from the store or the fixed $49/year fallback)", () => {
-  const web = read("../screens/PurchaseScreen.web.tsx");
-  assert.match(web, /\$49/);
-  assert.match(read("../screens/PurchaseScreen.tsx"), /FALLBACK_PLAN_PRICE = "\$49\/year"/);
+test("the price is not part of the translated copy or of any screen (it comes from the store or the backend)", () => {
+  // Store purchases show the store's own price; Stripe purchases show the backend's current price
+  // (subscriptionPricingCore.test.ts checks the screens in detail). No amount is written into any of them.
+  for (const file of ["../screens/PurchaseScreen.web.tsx", "../screens/PurchaseScreen.tsx", "./upgradeModal.tsx"]) {
+    assert.doesNotMatch(read(file), /\$\s?\d/, `${file} must not contain a literal price`);
+  }
+  for (const key of ["perYear", "annualSubscriptionSub", "recurringAnnualNote", "autoRenewTerms", "subscribeYearlyDesc"]) {
+    assert.doesNotMatch(valueOf("en", key), /\$\s?\d|\b49\b/, `en.${key}`);
+  }
 });

@@ -21,12 +21,18 @@ Use this when implementing web/desktop payments (web, Windows installer, macOS d
 - Method: `POST`
 - Path: `/api/v1/stripe/checkout`
 - Auth: required
-- Request body (minimal):
+- Request body (the app sends the return URLs and the price it showed; it never sends a Stripe Price id or an amount):
 ```json
 {
-  "priceId": "price_xxx_optional_if_server_has_default"
+  "successUrl": "https://app.example/success?checkout=success",
+  "cancelUrl": "https://app.example/cancel?checkout=cancel",
+  "expectedDisplayPrice": 49
 }
 ```
+- The server selects the Stripe Price (regular or temporary) from its own configuration. `expectedDisplayPrice` is only
+  compared with the price being charged: a difference is answered with `409` and `error.details.code = "PRICE_CHANGED"`
+  (with the current price), and nothing is charged. The price shown in the app comes from `GET /api/v1/pricing/subscription`.
+  See the backend's `docs/DYNAMIC_PRICING.md`.
 - Response:
 ```json
 {

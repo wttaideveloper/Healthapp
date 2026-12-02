@@ -34,6 +34,8 @@ import { startEnd, useDirection } from "./utils/rtl";
 import { usePurchaseGate } from "./utils/purchaseGate";
 import { isPurchaseAuthRequiredError } from "./utils/purchaseAuth";
 import { messageKeysFor } from "./utils/purchaseConfirmation";
+import { useSubscriptionPricing } from "./utils/useSubscriptionPricing";
+import { formatSubscriptionPrice } from "./utils/subscriptionPricingCore";
 
 interface upgradeModalProps {
   visible: boolean;
@@ -104,12 +106,23 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
     goToSignIn("SignIn");
   };
 
-  const [planPrice, setPlanPrice] = React.useState("$49/year");
+  // No price lives in this file. Through Apple or Google the price is the store's own (below); through Stripe (web, Windows,
+  // macOS, the non-store Mac build) it is the price the backend is currently charging, asked for whenever the modal opens.
+  // If neither is known no price is shown, never a guessed one.
+  const paysThroughStripe = Platform.OS === "web" || !isNativeStorePurchaseEnabled();
+  const stripePricing = useSubscriptionPricing(visible && paysThroughStripe);
+  const [storePlanPrice, setStorePlanPrice] = React.useState<string | null>(null);
   const [planName, setPlanName] = React.useState<string | null>(null);
   const [restoring, setRestoring] = React.useState(false);
 
+  const planPrice: string | null = paysThroughStripe
+    ? stripePricing.status === "ready" && stripePricing.pricing
+      ? `${formatSubscriptionPrice(stripePricing.pricing)}${t("perYear")}`
+      : null
+    : storePlanPrice;
+
   React.useEffect(() => {
-    if (!visible || Platform.OS === "web") {
+    if (!visible || paysThroughStripe) {
       return;
     }
 
@@ -130,18 +143,18 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
         }
 
         if (preferred.priceString) {
-          setPlanPrice(preferred.priceString);
+          setStorePlanPrice(preferred.priceString);
         }
         if (preferred.title || preferred.description) {
           setPlanName(preferred.title || preferred.description);
         }
       } catch {
-        // Keep fallback plan text.
+        // No store price: none is shown.
       }
     };
 
     loadPlanSummary().catch(() => undefined);
-  }, [visible]);
+  }, [visible, paysThroughStripe]);
 
   const canRestore =
     Platform.OS !== "web" && isNativeStorePurchaseEnabled() && canPurchase;
@@ -353,11 +366,18 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
               >
                 <View style={styles.pricingCard}>
                   <View style={styles.priceRow}>
-                    <Text style={styles.priceValue}>{planPrice}</Text>
+                    {planPrice ? (
+                      <Text style={styles.priceValue}>{planPrice}</Text>
+                    ) : paysThroughStripe && stripePricing.status !== "error" ? (
+                      <ActivityIndicator size="small" color="#2D579D" />
+                    ) : null}
                     <Text style={styles.planDurationText}>
                       {planName || t("annualSubscriptionSub")}
                     </Text>
                   </View>
+                  {paysThroughStripe && stripePricing.status === "error" ? (
+                    <Text style={styles.autoRenewNotice}>{t("pricingUnavailable")}</Text>
+                  ) : null}
                   <Text style={styles.autoRenewNotice}>{t("autoRenewTerms")}</Text>
                 </View>
 

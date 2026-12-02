@@ -10,6 +10,7 @@ import {
   type PurchaseIdentity,
 } from "./purchaseAuth";
 import { confirmWithBackend, type ConfirmAction, type ConfirmationOutcome } from "./purchaseConfirmation";
+import { checkoutPriceFields, type SubscriptionPricing } from "./subscriptionPricingCore";
 
 export type { PurchaseIdentity } from "./purchaseAuth";
 export type { ConfirmationOutcome } from "./purchaseConfirmation";
@@ -1063,7 +1064,12 @@ export const cancelSubscription = async (): Promise<void> => {
   await Linking.openURL(url);
 };
 
-export const startStripeCheckout = async (identity: PurchaseIdentity): Promise<void> => {
+// `shownPrice` is the Stripe price the person was shown (from the backend's pricing endpoint). It is sent only so the
+// server can tell when that price is no longer the one being charged; the server alone selects the Stripe Price and amount.
+export const startStripeCheckout = async (
+  identity: PurchaseIdentity,
+  shownPrice?: Pick<SubscriptionPricing, "displayPrice"> | null
+): Promise<void> => {
   // No checkout session for a guest: the backend builds it from the signed-in user, and the
   // subscription that follows is tied to that user.
   const { accessToken } = assertPurchaseIdentity(identity);
@@ -1075,18 +1081,21 @@ export const startStripeCheckout = async (identity: PurchaseIdentity): Promise<v
     throw new Error("Billing is unavailable: API base URL is not configured.");
   }
 
-  const body = shouldUseStripeOnNative()
-    ? (() => {
-        const urls = getNativeBillingReturnUrls();
-        return {
-          ...urls,
-          // Compatibility for backends expecting snake_case fields.
-          success_url: urls.successUrl,
-          cancel_url: urls.cancelUrl,
-          return_url: urls.returnUrl,
-        };
-      })()
-    : {};
+  const body = {
+    ...(shouldUseStripeOnNative()
+      ? (() => {
+          const urls = getNativeBillingReturnUrls();
+          return {
+            ...urls,
+            // Compatibility for backends expecting snake_case fields.
+            success_url: urls.successUrl,
+            cancel_url: urls.cancelUrl,
+            return_url: urls.returnUrl,
+          };
+        })()
+      : {}),
+    ...checkoutPriceFields(shownPrice),
+  };
 
   const payload = await apiRequest<unknown>(
     STRIPE_CHECKOUT_PATH,

@@ -28,7 +28,8 @@ import { calculateBMIValues } from "../components/utils/BmiCalculation";
 import { CommonActions, useFocusEffect } from "@react-navigation/native";
 import { previousRouteName, REPORT_RETURN_ROUTES } from "../components/utils/navigationBack";
 import { confirmDialog, notify } from "../components/utils/notify";
-import { isRTL } from "../components/utils/rtl";
+import { flipIcon, isRTL } from "../components/utils/rtl";
+import { buildInterestResumeParams } from "../components/utils/interestResume";
 import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
 import { buildReportHtml, formatReportDate } from "../components/utils/reportHtml";
 import { getReportLogoDataUrl } from "../components/utils/reportLogo";
@@ -207,30 +208,38 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       return () => backHandler.remove();
     }, [closeReport])
   );
-  const { answers } = route?.params;
+  const answers = Array.isArray(route?.params?.answers) ? route.params.answers : [];
   const reportId = route?.params?.reportId;
-  const { healthAge, potentialAge } = route?.params?.reportData;
+  const reportData = (route?.params?.reportData ?? {}) as DrawerParamList["ReportScreen"]["reportData"];
+  const { healthAge, potentialAge } = reportData;
   // Health Age and Potential Age come from a table that ends at age 80. For an older age they are null: say "Not available"
   // instead of printing "null" or leaving the box empty.
   const healthAgeText = formatAgeResult(healthAge, t("Rs_AgeUnavailable"));
   const potentialAgeText = formatAgeResult(potentialAge, t("Rs_AgeUnavailable"));
 
-  const userName = route?.params?.reportData?.name
-    ? route.params.reportData.name
+  const userName = reportData.name
+    ? reportData.name
       .split(" ")
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
       .join(" ")
     : "NA";
   const safePdfName = React.useMemo(() => buildReportPdfFileName(userName), [userName]);
   // const totalScore = route?.params?.totalScore || "NA";
-  const userGender = route?.params?.reportData?.gender;
+  const userGender = reportData.gender || "NA";
 
-  const userAge = route?.params?.reportData?.age || "NA";
-  const userHeight = route?.params?.reportData?.height || "NA";
-  const userWeight = route?.params?.reportData?.weight || "NA";
-  const fasting = route?.params?.reportData?.fasting || "NA";
-  const bloodGlucose = route?.params?.reportData?.bloodGlucose || "NA";
-  const bloodPressure = route?.params?.reportData?.bloodPressure || "NA";
+  const userAge = reportData.age || "NA";
+  const userHeight = reportData.height || "NA";
+  const userWeight = reportData.weight || "NA";
+  const fasting = reportData.fasting || "NA";
+  const bloodGlucose = reportData.bloodGlucose || "NA";
+  const bloodPressure = reportData.bloodPressure || "NA";
+
+  const interestParams = buildInterestResumeParams(reportData, answers);
+  const canReturnToInterests = !reportId && interestParams !== null;
+  const returnToInterests = React.useCallback(() => {
+    if (!interestParams) return;
+    navigation.navigate("InterestScreen", interestParams, { pop: true });
+  }, [interestParams, navigation]);
 
   function checkBloodPressureStatus(
     systolic: number,
@@ -290,22 +299,22 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     }
   }
 
-  let bloodPressureStatus = checkBloodPressureStatus(
-    parseInt(route.params.reportData.bloodPressureSys),
-    parseInt(route.params.reportData.bloodPressureDia)
-  );
-  let bloodGlucoseStatus = checkGlucoseLevel(
-    route.params.reportData.selectedGlucoseUnit == "mg/dL"
-      ? parseInt(route.params.reportData.bloodGlucose_mg)
-      : parseInt(
-        route.params.reportData.bloodGlucose_mmol +
-        "." +
-        route.params.reportData.blood_glucose_mmol_points
-      ),
-    route.params.reportData.selectedGlucoseUnit == "mg/dL" ? "mg/dL" : "mmol/L",
-    route.params.reportData.fasting,
-    parseInt(route.params.reportData.age)
-  );
+  const bloodPressureStatus = reportData.bloodPressureSys && reportData.bloodPressureDia
+    ? checkBloodPressureStatus(parseInt(reportData.bloodPressureSys), parseInt(reportData.bloodPressureDia))
+    : "normal";
+  const hasGlucoseValue = reportData.selectedGlucoseUnit === "mg/dL"
+    ? Boolean(reportData.bloodGlucose_mg)
+    : Boolean(reportData.bloodGlucose_mmol);
+  const bloodGlucoseStatus = hasGlucoseValue
+    ? checkGlucoseLevel(
+      reportData.selectedGlucoseUnit === "mg/dL"
+        ? parseInt(reportData.bloodGlucose_mg)
+        : parseInt(`${reportData.bloodGlucose_mmol}.${reportData.blood_glucose_mmol_points ?? "0"}`),
+      reportData.selectedGlucoseUnit === "mg/dL" ? "mg/dL" : "mmol/L",
+      Boolean(reportData.fasting),
+      parseInt(reportData.age ?? "")
+    )
+    : "normal";
 
   // Diagnostic: status values only, no health measurements
   // bloodPressureStatus and bloodGlucoseStatus are "low"/"normal"/"high" — not PII
@@ -534,10 +543,26 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           alignItems: "center",
         }}
       >
-        <Font
-          text="Rs_Report"
-          style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
-        ></Font>
+        <View style={styles.reportHeadingGroup}>
+          <Font
+            text="Rs_Report"
+            style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
+          ></Font>
+          {canReturnToInterests ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t("backToInterests", { defaultValue: "Back to Interests" })}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              onPress={returnToInterests}
+              style={styles.editAssessmentButton}
+            >
+              <Image source={icons.Arrow} style={[styles.editAssessmentArrow, flipIcon(i18n.language)]} />
+              <Text style={styles.editAssessmentText}>
+                {t("backToInterests", { defaultValue: "Back to Interests" })}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
         <View style={styles.headerActions}>
           {reportId ? (
             <TouchableOpacity
@@ -623,12 +648,14 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           </View>
           <View style={styles.ageBox}>
             <Font
-              text={`${calculateBMIValues(
-                parseInt(route.params.reportData.weightValue),
-                route.params.reportData.selectedWeightUnit,
-                route.params.reportData.heightValue,
-                route.params.reportData.selectedHeightUnit
-              )}`}
+              text={`${reportData.weightValue && reportData.heightValue
+                ? calculateBMIValues(
+                  parseInt(reportData.weightValue),
+                  reportData.selectedWeightUnit ?? "Lb",
+                  reportData.heightValue,
+                  reportData.selectedHeightUnit ?? "ft in"
+                ) ?? "NA"
+                : "NA"}`}
               style={{ fontSize: 20, color: "#194959" }}
             ></Font>
             <Font
@@ -1058,6 +1085,29 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+  },
+  reportHeadingGroup: {
+    flexShrink: 1,
+    alignItems: "flex-start",
+    gap: 6,
+  },
+  editAssessmentButton: {
+    minHeight: 44,
+    paddingHorizontal: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 8,
+  },
+  editAssessmentArrow: {
+    width: 18,
+    height: 18,
+    resizeMode: "contain",
+  },
+  editAssessmentText: {
+    color: "#0C9FD5",
+    fontSize: 14,
+    fontWeight: "600",
   },
   deleteHeaderAction: {
     flexDirection: "row",

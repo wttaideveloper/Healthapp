@@ -609,6 +609,9 @@ const resources = {
       manageBilling: "Manage Billing",
       refreshStatus: "Refresh Status",
       retryLabel: "Retry",
+      // The Stripe subscription price comes from the backend (English only for now; other languages fall back to English).
+      pricingUnavailable: "The current price could not be loaded. Please check your connection and try again.",
+      priceChangedNotice: "The subscription price has changed. Please review the updated price and try again.",
       upgradeYourExperience: "UPGRADE YOUR EXPERIENCE",
       proFeatures: "Pro Features",
       unlimitedDailyAssessments: "Unlimited Daily Assessments",

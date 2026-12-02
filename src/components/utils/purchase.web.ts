@@ -4,6 +4,7 @@ import { apiRequest, getApiRoot } from "./api";
 import { assertPurchaseIdentity, type PurchaseIdentity } from "./purchaseAuth";
 import { openBillingPageInDesktopBrowser } from "./desktopBilling";
 import { isSubscriptionCacheForAccount } from "./reportSyncPolicy";
+import { checkoutPriceFields, type SubscriptionPricing } from "./subscriptionPricingCore";
 
 export type { PurchaseIdentity } from "./purchaseAuth";
 
@@ -270,14 +271,19 @@ export const cancelSubscription = async (): Promise<void> => {
   throw new Error("Manage subscription is not supported on web.");
 };
 
-export const startStripeCheckout = async (identity: PurchaseIdentity): Promise<void> => {
+// `shownPrice` is the Stripe price the person was shown (from the backend's pricing endpoint). It is sent only so the
+// server can tell when that price is no longer the one being charged; the server alone selects the Stripe Price and amount.
+export const startStripeCheckout = async (
+  identity: PurchaseIdentity,
+  shownPrice?: Pick<SubscriptionPricing, "displayPrice"> | null
+): Promise<void> => {
   // No checkout session for a guest: the backend builds it from the signed-in user (its JWT), and
   // the subscription that follows is tied to that user.
   const { accessToken } = assertPurchaseIdentity(identity);
   const { successUrl, cancelUrl } = getStripeReturnUrls();
   const payload = await apiRequest<unknown>(STRIPE_CHECKOUT_PATH, {
     method: "POST",
-    body: JSON.stringify({ successUrl, cancelUrl }),
+    body: JSON.stringify({ successUrl, cancelUrl, ...checkoutPriceFields(shownPrice) }),
   }, accessToken);
 
   const url =

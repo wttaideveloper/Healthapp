@@ -38,6 +38,7 @@ import { confirmDialog, notify } from "../components/utils/notify";
 import { useTranslation } from "react-i18next";
 import { useSubscription } from "../context/subScriptionContext";
 import { isValidName } from "../components/utils/validation";
+import { resolveInterestReportName } from "../components/utils/interestResume";
 import { useAuth } from "../context/authContext";
 import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/rtl";
 import { useResponsiveLayout } from "../components/utils/layout";
@@ -201,6 +202,7 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   const totalScore = Array.isArray(route.params.answers)
     ? route.params.answers.reduce((sum, answer) => sum + (answer.points || 0), 0)
     : 0; // Default to 0 if answers is undefined or not an array
+  const reportName = resolveInterestReportName(value.Name, route?.params?.reportData?.name);
   console.log(totalScore, "total Score");
 
   console.log(route?.params?.reportData.height,"height");
@@ -216,12 +218,12 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
       const ownerId = await getCurrentOwnerId();
       const reportId = await addReport(
         ownerId,
-        route?.params?.reportData?.name ?? "Unknown",
+        reportName,
         "", // Email is not collected on this screen (not required for the Health Age flow); user_email column allows empty string.
         "Report",
         route.params?.answers,
         {
-          name: route?.params?.reportData.name ?? "Unknown",
+          name: reportName,
           height: route?.params?.reportData.height ?? "0",
           age: route?.params?.reportData.age ?? "0",
           gender: route?.params?.reportData.gender ?? "Unknown",
@@ -318,19 +320,13 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
       await saveReport(calculatedHealthAge,calculatePotentialAge);
       setHealthAge(calculatedHealthAge);
       setPotentialAge(calculatePotentialAge);
-      setValue({
-        Name: "",
-        Phone: "",
-        Zip: "",
-        Address: "",
-      })
-      setStep(1);
-      setInterestList([]);
+      // Keep this route's in-progress Interests state while the report is open. The report's
+      // explicit return action brings the user back here; route removal clears the draft.
       navigation.navigate("ReportScreen", {
         age: reportAge,
         answers: route.params?.answers,
         reportData: {
-          name: route?.params?.reportData.name,
+          name: reportName,
           height: route?.params?.reportData.height,
           age: route?.params?.reportData.age,
           gender: route?.params?.reportData.gender,

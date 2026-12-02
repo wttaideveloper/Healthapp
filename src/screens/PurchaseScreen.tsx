@@ -46,8 +46,16 @@ import { PRO_FEATURE_KEYS } from "../components/proFeatures";
 import { usePurchaseGate } from "../components/utils/purchaseGate";
 import { isPurchaseAuthRequiredError } from "../components/utils/purchaseAuth";
 import { messageKeysFor, type ConfirmAction } from "../components/utils/purchaseConfirmation";
+import { useIsScreenFocused, useSubscriptionPricing } from "../components/utils/useSubscriptionPricing";
+import {
+  canStartStripePurchase,
+  formatSubscriptionPrice,
+  readPriceChangedError,
+} from "../components/utils/subscriptionPricingCore";
 
-const FALLBACK_PLAN_PRICE = "$49/year";
+// No price lives in this file. Where the person pays through Apple or Google, the price is the store's own (the
+// RevenueCat package's priceString). Where they pay through Stripe, it is the price the backend is currently charging
+// (see useSubscriptionPricing). If neither is known, no price is shown: never a guessed one.
 const FALLBACK_PLAN_DESCRIPTION = "Annual Pro subscription";
 
 
@@ -77,6 +85,12 @@ const PurchaseScreen: React.FC = () => {
   // Pro is bought by a signed-in HealthAge account only. canPurchase/identity come from authContext;
   // goToSignIn opens the existing sign-in screens and remembers to come back to this screen.
   const { canPurchase, identity, goToSignIn } = usePurchaseGate();
+
+  // Stripe is used on the web and on the non-store Mac build. Everything else buys through the store, whose own price is
+  // charged and shown: the backend's Stripe price does not apply there and is not even asked for.
+  const paysThroughStripe = Platform.OS === "web" || !isNativeStorePurchaseEnabled();
+  const screenFocused = useIsScreenFocused();
+  const stripePricing = useSubscriptionPricing(paysThroughStripe && canPurchase && screenFocused);
 
   const [isLoading, setIsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -387,11 +401,19 @@ const PurchaseScreen: React.FC = () => {
       return;
     }
 
+    // Stripe checkout starts only from a price the backend has confirmed: never from nothing, and never from a guess.
+    if (paysThroughStripe && !canStartStripePurchase(stripePricing.status, stripePricing.pricing)) {
+      stripePricing.refresh().catch(() => undefined);
+      Alert.alert(t("subscriptionsUnavailable"), t("pricingUnavailable"));
+      return;
+    }
+
     let charged = false;
     setActionLoading(true);
     try {
-      if (Platform.OS === "web" || !isNativeStorePurchaseEnabled()) {
-        await startStripeCheckout(identity);
+      if (paysThroughStripe) {
+        // The price shown goes along only so the server can tell if it changed; the server selects what is charged.
+        await startStripeCheckout(identity, stripePricing.pricing);
         return;
       }
 
@@ -419,6 +441,14 @@ const PurchaseScreen: React.FC = () => {
       if (isPurchaseAuthRequiredError(error)) {
         // Signed out meanwhile (or the guard was bypassed): nothing was charged; sign in first.
         goToSignIn();
+        return;
+      }
+      const priceChange = readPriceChangedError(error);
+      if (priceChange) {
+        // The Stripe price changed since this screen showed it. Show the new one; nothing was charged.
+        if (priceChange.updated) stripePricing.applyPricing(priceChange.updated);
+        else stripePricing.refresh().catch(() => undefined);
+        Alert.alert(t("subscriptionFailed"), t("priceChangedNotice"));
         return;
       }
       if (isPurchasePendingError(error)) {
@@ -597,7 +627,13 @@ const PurchaseScreen: React.FC = () => {
     </View>
   );
 
-  const planPrice = selectedPlan?.priceString || FALLBACK_PLAN_PRICE;
+  // Store purchases show the store's own price string; Stripe shows the backend's current Stripe price; otherwise none.
+  const stripePriceReady = stripePricing.status === "ready" && stripePricing.pricing !== null;
+  const planPrice: string | null = paysThroughStripe
+    ? stripePriceReady
+      ? `${formatSubscriptionPrice(stripePricing.pricing!)}${t("perYear")}`
+      : null
+    : selectedPlan?.priceString || null;
   const planTitle = selectedPlan?.title || selectedPlan?.description || FALLBACK_PLAN_DESCRIPTION;
   // Guideline 3.1.2(c): always disclose a duration, even before the store
   // returns plan data (or on web/Stripe, which has no RevenueCat billingPeriod).
@@ -782,7 +818,18 @@ const PurchaseScreen: React.FC = () => {
             ) : null}
 
             <View style={styles.planCard}>
-              <Text style={styles.planPrice}>{planPrice}</Text>
+              {planPrice ? (
+                <Text style={styles.planPrice}>{planPrice}</Text>
+              ) : paysThroughStripe && stripePricing.status === "error" ? (
+                <>
+                  <Text style={styles.errorBody}>{t("pricingUnavailable")}</Text>
+                  <TouchableOpacity onPress={() => stripePricing.refresh()} accessibilityRole="button">
+                    <Text style={styles.refreshText}>{t("retryLabel")}</Text>
+                  </TouchableOpacity>
+                </>
+              ) : paysThroughStripe ? (
+                <ActivityIndicator size="small" color="#0B9FD4" />
+              ) : null}
               <Text style={styles.planName}>{planTitle}</Text>
               <Text style={styles.planMeta}>{t("recurringAnnualNote")}</Text>
               {planPeriod ? <Text style={styles.planMeta}>{planPeriod}</Text> : null}
@@ -796,6 +843,7 @@ const PurchaseScreen: React.FC = () => {
               onPress={handleSubscribe}
               disabled={
                 actionLoading ||
+                (paysThroughStripe && !stripePriceReady) ||
                 (Platform.OS !== "web" &&
                   isNativeStorePurchaseEnabled() &&
                   Boolean(storeError))

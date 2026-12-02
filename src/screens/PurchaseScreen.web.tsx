@@ -25,16 +25,20 @@ import { PRO_FEATURE_KEYS } from "../components/proFeatures";
 import { usePurchaseGate } from "../components/utils/purchaseGate";
 import { isPurchaseAuthRequiredError } from "../components/utils/purchaseAuth";
 import { isDesktopBillingAvailable, isExternalBillingOpenError } from "../components/utils/desktopBilling";
+import { useIsScreenFocused, useSubscriptionPricing } from "../components/utils/useSubscriptionPricing";
+import {
+    canStartStripePurchase,
+    formatSubscriptionPrice,
+    readPriceChangedError,
+} from "../components/utils/subscriptionPricingCore";
 // This screen only runs on web/Electron, where Alert.alert shows nothing: messages go through
 // notify (window.alert) so sign-in prompts and checkout errors are actually seen.
 import { notify } from "../components/utils/notify";
 
 const PENDING_STRIPE_CHECKOUT_KEY = "pending_stripe_checkout_started_at";
 
-// The plan price shown on web. There is no pricing endpoint or setting to read it from (the amount is the Stripe price
-// behind STRIPE_PRICE_ID_ANNUAL on the server), so this is the same fixed $49/year the native screen falls back to.
-// It is the existing value, not a new one: if the Stripe price ever changes, change it here and in PurchaseScreen.tsx.
-const WEB_PLAN_PRICE = "$49";
+// The plan price is not kept in the app: it is the Stripe price the backend is currently charging
+// (GET /api/v1/pricing/subscription, see useSubscriptionPricing). Web, Windows and macOS all buy through Stripe.
 
 const PurchaseScreenWeb: React.FC = () => {
   const { t } = useTranslation();
@@ -52,6 +56,11 @@ const PurchaseScreenWeb: React.FC = () => {
     // Stripe checkout is created for, and the subscription tied to, the signed-in account. A guest
     // gets the way to sign in instead (and the service refuses a guest too).
     const { canPurchase, identity, goToSignIn } = usePurchaseGate();
+    // Asked for when this screen opens (and again each time it is shown or the app returns to the foreground). A guest has
+    // no price shown, so nothing is asked for them.
+    const screenFocused = useIsScreenFocused();
+    const stripePricing = useSubscriptionPricing(canPurchase && screenFocused);
+    const canSubscribe = canStartStripePurchase(stripePricing.status, stripePricing.pricing);
 
     const [actionLoading, setActionLoading] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
@@ -230,12 +239,27 @@ const PurchaseScreenWeb: React.FC = () => {
 
     const handleStripeSubscribe = async () => {
         if (!canPurchase) return goToSignIn();
+        // Checkout starts only from a price the backend has confirmed: never from nothing, and never from a guess.
+        if (!canSubscribe) {
+            stripePricing.refresh().catch(() => undefined);
+            notify(t("errorTitle"), t("pricingUnavailable"));
+            return;
+        }
         await runExclusive(async () => {
             try {
-                await startStripeCheckout(identity);
+                // The price shown goes along only so the server can tell if it changed; the server selects what is charged.
+                await startStripeCheckout(identity, stripePricing.pricing);
             } catch (e) {
                 if (isPurchaseAuthRequiredError(e)) {
                     goToSignIn();
+                    return;
+                }
+                const priceChange = readPriceChangedError(e);
+                if (priceChange) {
+                    // The price changed since this screen showed it. Show the new one; nothing was charged.
+                    if (priceChange.updated) stripePricing.applyPricing(priceChange.updated);
+                    else stripePricing.refresh().catch(() => undefined);
+                    notify(t("errorTitle"), t("priceChangedNotice"));
                     return;
                 }
                 const message = isExternalBillingOpenError(e)
@@ -315,7 +339,18 @@ const PurchaseScreenWeb: React.FC = () => {
                 <View style={[styles.card, styles.highlightCard, isNarrow ? styles.cardNarrow : null]}>
                     <Text style={styles.cardTitle}>{t("annualPlan")}</Text>
                     {canPurchase ? (
-                        <Text style={styles.price}>{WEB_PLAN_PRICE}<Text style={styles.period}>{t("perYear")}</Text></Text>
+                        stripePricing.status === "ready" && stripePricing.pricing ? (
+                            <Text style={styles.price}>{formatSubscriptionPrice(stripePricing.pricing)}<Text style={styles.period}>{t("perYear")}</Text></Text>
+                        ) : stripePricing.status === "error" ? (
+                            <View style={styles.priceUnavailable}>
+                                <Text style={styles.priceUnavailableText}>{t("pricingUnavailable")}</Text>
+                                <TouchableOpacity onPress={() => stripePricing.refresh()} accessibilityRole="button">
+                                    <Text style={styles.refreshLink}>{t("retryLabel")}</Text>
+                                </TouchableOpacity>
+                            </View>
+                        ) : (
+                            <ActivityIndicator size="small" color="#3B82F6" style={styles.priceLoading} />
+                        )
                     ) : null}
                     {notice ? (
                         <View style={styles.noticeBox}>
@@ -377,9 +412,9 @@ const PurchaseScreenWeb: React.FC = () => {
                     ) : (
                         <>
                             <TouchableOpacity
-                                style={[styles.subscribeBtn, actionLoading ? styles.disabledBtn : null]}
+                                style={[styles.subscribeBtn, actionLoading || !canSubscribe ? styles.disabledBtn : null]}
                                 onPress={handleStripeSubscribe}
-                                disabled={actionLoading}
+                                disabled={actionLoading || !canSubscribe}
                             >
                                 <Text style={styles.subscribeBtnText}>
                                     {actionLoading ? t("processing") : t("subscribeWithStripe")}
@@ -471,6 +506,10 @@ const styles = StyleSheet.create({
 
     price: { fontSize: 48, fontWeight: "800", color: "#0F172A" },
     period: { fontSize: 16, color: "#64748B", fontWeight: "400" },
+    // Shown in place of the price while it loads, or when it could not be loaded (never a guessed amount).
+    priceLoading: { height: 58, alignSelf: "flex-start" },
+    priceUnavailable: { marginBottom: 8 },
+    priceUnavailableText: { color: "#B45309", fontSize: 14, lineHeight: 20 },
 
     bestValueTag: {
         position: "absolute",
