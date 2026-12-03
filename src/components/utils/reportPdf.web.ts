@@ -15,11 +15,19 @@ import {
   ReportPdfInput,
   ReportPdfOptions,
   ReportPdfOutcome,
+  reportHtmlCandidates,
+  reportPaperDimensions,
   reportPdfErrorFromDesktop,
   SavedFileLabels,
 } from "./reportPdfShared";
 
-type DesktopPayload = { html: string; fileName: string; labels?: SavedFileLabels };
+type DesktopPayload = {
+  html: string;
+  denserHtml?: string[];
+  fileName: string;
+  paper: "A4" | "Letter";
+  labels?: SavedFileLabels;
+};
 
 type DesktopResult =
   | {
@@ -61,7 +69,9 @@ const callDesktop = async (
   try {
     result = await invoke({
       html: input.html,
+      denserHtml: input.denserHtml,
       fileName: input.fileName,
+      paper: input.paper,
       labels: input.savedLabels,
     });
   } catch (error) {
@@ -73,7 +83,7 @@ const callDesktop = async (
     throw new ReportPdfError("generation-failed", "The app returned an unexpected response.");
   }
 
-  if (!result.ok) {
+  if (result.ok === false) {
     throw reportPdfErrorFromDesktop(result);
   }
 
@@ -93,14 +103,35 @@ const callDesktop = async (
   }
 };
 
-const printInBrowser = (html: string): ReportPdfOutcome => {
+/**
+ * Writes the roomiest version of the report that is no taller than the paper into the print window. The browser cannot
+ * report a page count, so the paper layout is measured instead: `data-measure` switches the on-screen preview rules off
+ * while measuring. If none fits, the smallest version stays.
+ */
+// On-screen text metrics differ slightly from printed ones, so the measured layout must clear the paper by this much.
+const MEASURE_MARGIN_PX = 4;
+
+const writeFittingReport = (target: Document, input: ReportPdfInput): void => {
+  const limitPx = (reportPaperDimensions(input.paper).height * 96) / 72 - MEASURE_MARGIN_PX;
+  for (const html of reportHtmlCandidates(input)) {
+    target.open();
+    target.write(html);
+    target.close();
+    const root = target.documentElement;
+    root.setAttribute("data-measure", "");
+    const sheet = target.querySelector(".sheet");
+    const fits = !sheet || sheet.getBoundingClientRect().height <= limitPx;
+    root.removeAttribute("data-measure");
+    if (fits) return;
+  }
+};
+
+const printInBrowser = (input: ReportPdfInput): ReportPdfOutcome => {
   const printWindow = window.open("", "_blank");
   if (!printWindow) {
     throw new ReportPdfError("popup-blocked", "The browser blocked the print window.");
   }
-  printWindow.document.open();
-  printWindow.document.write(html);
-  printWindow.document.close();
+  writeFittingReport(printWindow.document, input);
   printWindow.focus();
   printWindow.print();
   return { status: "handed-off" };
@@ -126,7 +157,7 @@ const exportReportPdf = async (
     );
   }
 
-  return printInBrowser(input.html);
+  return printInBrowser(input);
 };
 
 // `options` is accepted for parity with the native implementation; the web flows do not

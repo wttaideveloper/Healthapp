@@ -31,7 +31,7 @@ import { confirmDialog, notify } from "../components/utils/notify";
 import { flipIcon, isRTL } from "../components/utils/rtl";
 import { buildInterestResumeParams } from "../components/utils/interestResume";
 import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
-import { buildReportHtml, formatReportDate } from "../components/utils/reportHtml";
+import { buildReportDocument, formatReportDate, type ReportPaper } from "../components/utils/reportHtml";
 import { getReportLogoDataUrl } from "../components/utils/reportLogo";
 import { formatAgeResult } from "../components/utils/ageResult";
 import {
@@ -181,6 +181,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   // Report PDF export state. The ref is the real re-entrancy guard (it changes synchronously,
   // so a fast double tap cannot start two exports); the state only drives the buttons' look.
   const [pdfAction, setPdfAction] = React.useState<"save" | "share" | null>(null);
+  const [reportPaper, setReportPaper] = React.useState<ReportPaper>("A4");
   const pdfExportLockRef = React.useRef(false);
 
   const openExternalUrl = async (url: string) => {
@@ -380,10 +381,11 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   // of the paper and declares its own page size, margins and page numbers, so it does not depend on this screen's
   // responsive layout, the window size, or the mobile styling used on screen. Source URLs stay left-to-right inside
   // right-to-left text (see reportHtml.ts).
-  const buildPdfHtml = async (): Promise<string> =>
-    buildReportHtml({
+  const buildPdfDocument = async (): Promise<{ html: string; denserHtml: string[] }> =>
+    buildReportDocument({
       language: reportLanguage,
       direction: reportDirection,
+      paper: reportPaper,
       // Chromium (the desktop app and browsers) honours @page; the iOS/Android print engines do not.
       variant: Platform.OS === "web" ? "print" : "page",
       logoDataUrl: await getReportLogoDataUrl(),
@@ -408,6 +410,9 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
         recommendations: t("Rs_Recommendations"),
         sources: t("Rs_MedicalSources"),
         source: t("Rs_Source"),
+        bloodPressure: t("BloodPressure"),
+        bloodGlucose: t("BloodGlucose"),
+        bmi: t("BMI"),
         logoAlt: "Health Expo Resources",
       },
       person: {
@@ -416,6 +421,18 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
         age: String(userAge),
         height: String(userHeight),
         weight: String(userWeight),
+      },
+      measurements: {
+        bloodPressure: String(bloodPressure),
+        bloodGlucose: String(bloodGlucose),
+        bmi: String(reportData.weightValue && reportData.heightValue
+          ? calculateBMIValues(
+            parseInt(reportData.weightValue),
+            reportData.selectedWeightUnit ?? "Lb",
+            reportData.heightValue,
+            reportData.selectedHeightUnit ?? "ft in"
+          ) ?? "NA"
+          : "NA"),
       },
       summary: {
         actualAge: String(userAge),
@@ -465,13 +482,14 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     };
 
     try {
-      const html = await buildPdfHtml();
+      const reportDocument = await buildPdfDocument();
       const exportReport = action === "save" ? saveReportPdf : shareReportPdf;
       const outcome = await exportReport(
         {
-          html,
+          ...reportDocument,
           fileName: safePdfName,
           title: t("healthReport"),
+          paper: reportPaper,
           // Desktop only: text for its native "saved" confirmation (file name, folder, Show in Finder).
           savedLabels: buildSavedFileLabels(t),
         },
@@ -805,24 +823,42 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           //   left:20,
           gap: 10,
           paddingVertical: 10,
-          flexDirection: "row",
           // justifyContent: "space-between",
         }}
       >
-        {/* Button's `disabled` only changes its look; the real double-tap guard is pdfExportLockRef. */}
-        <Button
-          title="Rs_SavePdf"
-          onPress={downloadPDF}
-          disabled={pdfAction !== null}
-          style={{ padding: 10 }}
-        ></Button>
+        <View style={styles.paperPicker} accessibilityRole="radiogroup">
+          {(["A4", "Letter"] as const).map((paper) => (
+            <TouchableOpacity
+              key={paper}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: reportPaper === paper }}
+              accessibilityLabel={paper === "Letter" ? "US Letter" : paper}
+              disabled={pdfAction !== null}
+              onPress={() => setReportPaper(paper)}
+              style={[styles.paperOption, reportPaper === paper && styles.paperOptionSelected]}
+            >
+              <Text style={[styles.paperOptionText, reportPaper === paper && styles.paperOptionTextSelected]}>
+                {paper === "Letter" ? "US Letter" : "A4"}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <View style={styles.exportButtons}>
+          {/* Button's `disabled` only changes its look; the real double-tap guard is pdfExportLockRef. */}
+          <Button
+            title="Rs_SavePdf"
+            onPress={downloadPDF}
+            disabled={pdfAction !== null}
+            style={{ padding: 10 }}
+          ></Button>
 
-        <Button
-          title="Rs_ShareReport"
-          onPress={SharePDF}
-          disabled={pdfAction !== null}
-          style={{ padding: 10 }}
-        ></Button>
+          <Button
+            title="Rs_ShareReport"
+            onPress={SharePDF}
+            disabled={pdfAction !== null}
+            style={{ padding: 10 }}
+          ></Button>
+        </View>
       </View>
     </View>
   );
@@ -841,6 +877,26 @@ const styles = StyleSheet.create({
     flexDirection: "column",
     justifyContent: "space-between",
   },
+  paperPicker: {
+    alignSelf: "flex-end",
+    flexDirection: "row",
+    gap: 6,
+    marginBottom: 6,
+  },
+  exportButtons: { flexDirection: "row", gap: 10 },
+  paperOption: {
+    minWidth: 72,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#C9D5E0",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+  },
+  paperOptionSelected: { borderColor: "#0B9FD5", backgroundColor: "#EAF7FC" },
+  paperOptionText: { color: "#475569", fontSize: 13, fontWeight: "600" },
+  paperOptionTextSelected: { color: "#0878A7" },
   scrollViewContainer: {},
   question: { fontSize: 20 },
   subQuestion: { fontSize: 12, fontWeight: 400 },

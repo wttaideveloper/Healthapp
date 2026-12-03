@@ -68,6 +68,7 @@ export type DrawerParamList = {
           selectedHeightUnit?: string;
           selectedWeightUnit?: string;
           selectedGlucoseUnit?: string;
+          selectedWaistUnit?: string;
           fasting?: boolean;
           heightValue?: string;
           weightValue?: string;
@@ -76,6 +77,10 @@ export type DrawerParamList = {
           bloodGlucose_mg?: string;
           bloodGlucose_mmol?: string;
           blood_glucose_mmol_points?: string;
+          waist_Circumference_In?: string;
+          waist_Circumference_In_points?: string;
+          waist_Circumference_Cm?: string;
+          waist_Circumference_Cm_points?: string;
         };
       }
     | undefined;
@@ -108,6 +113,11 @@ export type DrawerParamList = {
     bloodGlucose_mmol: string;
     selectedGlucoseUnit: string;
     blood_glucose_mmol_points: string;
+    selectedWaistUnit?: string;
+    waist_Circumference_In?: string;
+    waist_Circumference_In_points?: string;
+    waist_Circumference_Cm?: string;
+    waist_Circumference_Cm_points?: string;
 
   };
   InterestScreen: {
@@ -132,6 +142,11 @@ export type DrawerParamList = {
       blood_glucose_mmol_points: string;
       selectedWeightUnit: string;
       selectedHeightUnit:string;
+      selectedWaistUnit?: string;
+      waist_Circumference_In?: string;
+      waist_Circumference_In_points?: string;
+      waist_Circumference_Cm?: string;
+      waist_Circumference_Cm_points?: string;
     };
   };
   FilterScreen: undefined;
@@ -164,6 +179,11 @@ export type DrawerParamList = {
       blood_glucose_mmol_points: string;
       selectedWeightUnit: string;
       selectedHeightUnit:string;
+      selectedWaistUnit?: string;
+      waist_Circumference_In?: string;
+      waist_Circumference_In_points?: string;
+      waist_Circumference_Cm?: string;
+      waist_Circumference_Cm_points?: string;
     };
   };
 };
@@ -184,6 +204,7 @@ export type StackParamList = {
           selectedHeightUnit?: string;
           selectedWeightUnit?: string;
           selectedGlucoseUnit?: string;
+          selectedWaistUnit?: string;
           fasting?: boolean;
           heightValue?: string;
           weightValue?: string;
@@ -192,6 +213,10 @@ export type StackParamList = {
           bloodGlucose_mg?: string;
           bloodGlucose_mmol?: string;
           blood_glucose_mmol_points?: string;
+          waist_Circumference_In?: string;
+          waist_Circumference_In_points?: string;
+          waist_Circumference_Cm?: string;
+          waist_Circumference_Cm_points?: string;
         };
       }
     | undefined;
@@ -218,6 +243,11 @@ export type StackParamList = {
     selectedWeightUnit: string;
     heightValue: string;
     weightValue: string;
+    selectedWaistUnit?: string;
+    waist_Circumference_In?: string;
+    waist_Circumference_In_points?: string;
+    waist_Circumference_Cm?: string;
+    waist_Circumference_Cm_points?: string;
   };
   InterestScreen: {
     totalScore: number;
@@ -262,6 +292,11 @@ export type StackParamList = {
       selectedHeightUnit:string;
       blood_glucose_mmol_points: string;
       potentialAge?: any;
+      selectedWaistUnit?: string;
+      waist_Circumference_In?: string;
+      waist_Circumference_In_points?: string;
+      waist_Circumference_Cm?: string;
+      waist_Circumference_Cm_points?: string;
     };
   };
 };

@@ -1,3 +1,5 @@
+import { PDFDocument } from "pdf-lib";
+
 // Types and helpers shared by the platform-specific report PDF exporters:
 //   - reportPdf.ts      iOS / Android (expo-print + expo-sharing)
 //   - reportPdf.web.ts  Electron desktop (native IPC bridge) and plain browsers
@@ -17,7 +19,6 @@ export type SavedFileLabels = {
   /** Text of the "reveal in the file manager" button. Optional, same fallback. */
   reveal?: string;
 };
-
 // The `t` function of react-i18next. `any` options keep i18next's own (very wide) option type
 // assignable here without importing its types into a platform-free module.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -49,10 +50,17 @@ export const buildSavedFileLabels = (t: Translate): SavedFileLabels => {
 export type ReportPdfInput = {
   /** Complete, self-contained HTML document for the report. Never leaves the device. */
   html: string;
+  /**
+   * The same report at progressively smaller type sizes. The exporter uses the first document, in the order `html`,
+   * then these, that its PDF engine puts on exactly one page (see utils/reportHtml.ts).
+   */
+  denserHtml?: string[];
   /** Suggested file name, e.g. "Jane_Doe_health_Report.pdf". */
   fileName: string;
   /** Human-readable title for OS save/share UI, e.g. "Health Report". */
   title: string;
+  /** The physical page selected for this dynamic report. */
+  paper: "A4" | "Letter";
   /** Desktop only: text for the confirmation shown after a successful save. */
   savedLabels?: SavedFileLabels;
 };
@@ -88,6 +96,7 @@ export type ReportPdfErrorCode =
   | "unsupported"
   | "generation-failed"
   | "invalid-pdf"
+  | "page-overflow"
   | "write-failed"
   | "sharing-unavailable"
   | "popup-blocked"
@@ -109,6 +118,7 @@ const REPORT_PDF_ERROR_CODES: ReadonlySet<string> = new Set<ReportPdfErrorCode>(
   "unsupported",
   "generation-failed",
   "invalid-pdf",
+  "page-overflow",
   "write-failed",
   "sharing-unavailable",
   "popup-blocked",
@@ -128,6 +138,56 @@ export const reportPdfErrorFromDesktop = (result: {
       ? result.message
       : "The PDF could not be created."
   );
+
+export const reportPaperDimensions = (paper: "A4" | "Letter") =>
+  paper === "A4" ? { width: 595.28, height: 841.89 } : { width: 612, height: 792 };
+
+/** Parse the PDF structure and require one page at the selected physical size. */
+export const validateReportPdfBytes = async (
+  bytes: Uint8Array,
+  paper: "A4" | "Letter"
+): Promise<void> => {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 1024) {
+    throw new ReportPdfError("invalid-pdf", "The report PDF is empty or incomplete.");
+  }
+  const signature = String.fromCharCode(...bytes.subarray(0, 5));
+  if (signature !== "%PDF-") {
+    throw new ReportPdfError("invalid-pdf", "The report PDF has an invalid signature.");
+  }
+  let document: PDFDocument;
+  try {
+    document = await PDFDocument.load(bytes);
+  } catch {
+    throw new ReportPdfError("invalid-pdf", "The report PDF structure could not be read.");
+  }
+  let pages: ReturnType<PDFDocument["getPages"]>;
+  try {
+    pages = document.getPages();
+  } catch {
+    throw new ReportPdfError("invalid-pdf", "The report PDF page tree could not be read.");
+  }
+  if (pages.length > 1) {
+    throw new ReportPdfError("page-overflow", "The report did not fit on one page. Reduce the report content and try again.");
+  }
+  if (pages.length !== 1) {
+    throw new ReportPdfError("invalid-pdf", "The report PDF has no page.");
+  }
+  const expected = reportPaperDimensions(paper);
+  const actual = pages[0].getSize();
+  const tolerancePt = 1.5;
+  if (Math.abs(actual.width - expected.width) > tolerancePt || Math.abs(actual.height - expected.height) > tolerancePt) {
+    throw new ReportPdfError(
+      "invalid-pdf",
+      `The report page size did not match ${paper}. Please try again.`
+    );
+  }
+};
+
+/** The documents to try, roomiest first. */
+export const reportHtmlCandidates = (input: ReportPdfInput): string[] => [
+  input.html,
+  ...(input.denserHtml ?? []).filter((html) => typeof html === "string" && html.trim().length > 0),
+];
 
 /** Name-based so it still works if the class is duplicated across bundles. */
 export const isReportPdfError = (error: unknown): error is ReportPdfError =>
@@ -158,7 +218,8 @@ export const assertReportPdfInput = (input: ReportPdfInput): void => {
     typeof input.html !== "string" ||
     input.html.trim().length === 0 ||
     typeof input.fileName !== "string" ||
-    input.fileName.trim().length === 0
+    input.fileName.trim().length === 0 ||
+    (input.paper !== "A4" && input.paper !== "Letter")
   ) {
     throw new ReportPdfError("invalid-input", "There is no report content to export.");
   }

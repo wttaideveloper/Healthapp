@@ -32,6 +32,10 @@ import { Dimensions } from "react-native";
 import { isValidName } from "../components/utils/validation";
 import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/rtl";
 import { type ValidationError } from "../components/utils/localizedValidation";
+import {
+  restoreWaistCircumference,
+  waistCircumferenceResumeFields,
+} from "../components/utils/waistCircumferenceResume";
 import { useResponsiveLayout } from "../components/utils/layout";
 import {
   ASSESSMENT_DRAFT_GROUP,
@@ -227,11 +231,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
         prefill.bloodGlucose_mmol ?? prev.blood_glucose_mmol,
       blood_glucose_mmol_points:
         prefill.blood_glucose_mmol_points ?? prev.blood_glucose_mmol_points,
+      ...restoreWaistCircumference(prev, prefill),
     }));
 
     setSelectedAge(prefill.age ?? "");
     if (prefill.selectedHeightUnit) setSelectedHeightUnit(prefill.selectedHeightUnit);
     if (prefill.selectedWeightUnit) setSelectedWeightUnit(prefill.selectedWeightUnit);
+    if (prefill.selectedWaistUnit) setSelectedWaistUnit(prefill.selectedWaistUnit);
     if (prefill.selectedGlucoseUnit) setSelectedGlucoseUnit(prefill.selectedGlucoseUnit);
     // What comes back is what was entered, in the unit that was selected when the form was left.
     setGlucoseSource(prefill.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL");
@@ -1208,6 +1214,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         placeholderTextColor={"#b2b2b2"}
                         keyboardType="numeric"
                         onChangeText={(val) => {
+                          if (stepError) setStepError(null);
                           setValue((prev) => ({
                             ...prev,
                             waist_Circumference_In: val,
@@ -1242,6 +1249,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         keyboardType="numeric" // Ensures only number keyboard
                         // maxLength={1}
                         onChangeText={(val) => {
+                          if (stepError) setStepError(null);
                           setValue((prev) => ({
                             ...prev,
                             waist_Circumference_Cm: val,
@@ -1367,7 +1375,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               title1="In"
               title2="cm"
               style={{ width: "40%" }}
-              setValue={setSelectedWaistUnit}
+              setValue={(unit: string) => {
+                if (stepError) setStepError(null);
+                setSelectedWaistUnit(unit);
+              }}
               value={selectedWaistUnit}
             ></Switch>
           </View>
@@ -2217,6 +2228,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 for (let stepIndex = 1; stepIndex <= 8; stepIndex += 1) {
                   const requiredStepError = validateStep(stepIndex);
                   if (requiredStepError) {
+                    setStep(stepIndex);
                     showValidationError(requiredStepError);
                     return;
                   }
@@ -2271,6 +2283,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   bloodGlucose_mmol: value.blood_glucose_mmol,
                   blood_glucose_mmol_points: value.blood_glucose_mmol_points,
                   selectedGlucoseUnit: selectedGlucoseUnit,
+                  ...waistCircumferenceResumeFields({
+                    selectedWaistUnit,
+                    ...value,
+                  }),
                   fasting: switchValue == "fasting" ? true : false,
                   selectedHeightUnit: selectedHeightUnit,
                   selectedWeightUnit: selectedWeightUnit,

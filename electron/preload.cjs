@@ -38,7 +38,12 @@ const toLabels = (labels) =>
 // Copy only the expected fields so nothing else from page code is forwarded.
 const toPayload = (input) => ({
   html: input && typeof input.html === "string" ? input.html : "",
+  denserHtml:
+    input && Array.isArray(input.denserHtml)
+      ? input.denserHtml.filter((html) => typeof html === "string").slice(0, 12)
+      : [],
   fileName: input && typeof input.fileName === "string" ? input.fileName : "",
+  paper: input && input.paper === "A4" ? "A4" : input && input.paper === "Letter" ? "Letter" : "",
   labels: toLabels(input && input.labels),
 });
 

@@ -30,6 +30,7 @@ import { useTranslation } from "react-i18next";
 import { flipIcon, forwardIcon, textAlign } from "../components/utils/rtl";
 import { getQuestionSourceUrl } from "../components/utils/medicalSources";
 import { type ValidationError } from "../components/utils/localizedValidation";
+import { waistCircumferenceResumeFields } from "../components/utils/waistCircumferenceResume";
 import { useResponsiveLayout } from "../components/utils/layout";
 import {
   ASSESSMENT_DRAFT_GROUP,
@@ -289,6 +290,11 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
           selectedHeightUnit: route?.params?.selectedHeightUnit,
           heightValue: route?.params?.heightValue,
           weightValue: route?.params?.weightValue,
+          selectedWaistUnit: route?.params?.selectedWaistUnit,
+          waist_Circumference_In: route?.params?.waist_Circumference_In,
+          waist_Circumference_In_points: route?.params?.waist_Circumference_In_points,
+          waist_Circumference_Cm: route?.params?.waist_Circumference_Cm,
+          waist_Circumference_Cm_points: route?.params?.waist_Circumference_Cm_points,
         },
       });
       setQuestionError(null);
@@ -313,6 +319,7 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
           selectedHeightUnit: route.params?.selectedHeightUnit,
           selectedWeightUnit: route.params?.selectedWeightUnit,
           selectedGlucoseUnit: route.params?.selectedGlucoseUnit,
+          ...waistCircumferenceResumeFields(route.params),
           fasting: route.params?.fasting,
           heightValue: route.params?.heightValue,
           weightValue: route.params?.weightValue,

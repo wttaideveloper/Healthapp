@@ -404,6 +404,11 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
           selectedHeightUnit: route?.params?.reportData?.selectedHeightUnit,
           heightValue: route?.params?.reportData?.heightValue,
           weightValue: route?.params?.reportData?.weightValue,
+          selectedWaistUnit: route?.params?.reportData?.selectedWaistUnit,
+          waist_Circumference_In: route?.params?.reportData?.waist_Circumference_In,
+          waist_Circumference_In_points: route?.params?.reportData?.waist_Circumference_In_points,
+          waist_Circumference_Cm: route?.params?.reportData?.waist_Circumference_Cm,
+          waist_Circumference_Cm_points: route?.params?.reportData?.waist_Circumference_Cm_points,
           // pop: return to the questions screen this flow came from. A plain navigate pushes a
           // NEW questions screen on a stack (desktop shell), which restarted at question 1 with
           // every answer gone. The mobile drawer ignores pop and reuses its one questions route.

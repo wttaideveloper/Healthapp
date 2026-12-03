@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const { types: utilTypes } = require("util");
 const { BrowserWindow, ShareMenu, app, dialog, ipcMain, session, shell } = require("electron");
+const { PDFDocument } = require("pdf-lib");
 const { createSenderTrustCheck } = require("./trust.cjs");
 
 const SAVE_CHANNEL = "healthage:report-pdf:save";
@@ -28,6 +29,8 @@ const DOWNLOAD_CHANNEL = "healthage:pdf-download:save";
 const MAX_DOWNLOAD_PDF_BYTES = 64 * 1024 * 1024;
 const MAX_LABEL_LENGTH = 120;
 const MAX_HTML_LENGTH = 1024 * 1024;
+// Smaller-type versions of the same report, tried while it does not fit on one page.
+const MAX_DENSER_DOCUMENTS = 12;
 // Chromium rejects browser-initiated navigations to URLs longer than 2 MB.
 const MAX_DATA_URL_LENGTH = 1900000;
 const MAX_FILE_NAME_LENGTH = 120;
@@ -113,14 +116,21 @@ function parsePayload(payload) {
   if (!payload || typeof payload !== "object") {
     throw new ReportPdfError("invalid-input", "There is no report content to export.");
   }
-  const { html, fileName, labels } = payload;
-  if (typeof html !== "string" || html.trim().length === 0) {
+  const { html, denserHtml = [], fileName, labels, paper } = payload;
+  if (!Array.isArray(denserHtml) || denserHtml.length > MAX_DENSER_DOCUMENTS) {
     throw new ReportPdfError("invalid-input", "There is no report content to export.");
   }
-  if (html.length > MAX_HTML_LENGTH) {
+  const documents = [html, ...denserHtml];
+  if (documents.some((document) => typeof document !== "string" || document.trim().length === 0)) {
+    throw new ReportPdfError("invalid-input", "There is no report content to export.");
+  }
+  if (documents.some((document) => document.length > MAX_HTML_LENGTH)) {
     throw new ReportPdfError("invalid-input", "The report is too large to export.");
   }
-  return { html, fileName: sanitizeFileName(fileName), labels: parseSavedLabels(labels) };
+  if (paper !== "A4" && paper !== "Letter") {
+    throw new ReportPdfError("invalid-input", "Select A4 or US Letter paper before exporting.");
+  }
+  return { documents, paper, fileName: sanitizeFileName(fileName), labels: parseSavedLabels(labels) };
 }
 
 function parseDownloadPayload(payload) {
@@ -181,6 +191,29 @@ function assertValidPdf(buffer, subject = "generated PDF") {
   }
 }
 
+async function assertReportPdf(buffer, paper) {
+  assertValidPdf(buffer);
+  let pdf;
+  try {
+    pdf = await PDFDocument.load(buffer);
+  } catch {
+    throw new ReportPdfError("invalid-pdf", "The generated report PDF structure could not be read.");
+  }
+  const pages = pdf.getPages();
+  if (pages.length > 1) {
+    throw new ReportPdfError("page-overflow", "The report did not fit on one page. Reduce the report content and try again.");
+  }
+  if (pages.length !== 1) {
+    throw new ReportPdfError("invalid-pdf", "The generated report PDF has no page.");
+  }
+  const size = pages[0].getSize();
+  const expected = paper === "A4" ? { width: 595.28, height: 841.89 } : { width: 612, height: 792 };
+  if (Math.abs(size.width - expected.width) > 1.5 || Math.abs(size.height - expected.height) > 1.5) {
+    throw new ReportPdfError("invalid-pdf", `The report page size did not match ${paper}. Please try again.`);
+  }
+  console.info(`[report-pdf] validated ${paper} report: 1 page, ${Math.round(size.width)}x${Math.round(size.height)} pt`);
+}
+
 function withTimeout(promise, ms) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -209,12 +242,17 @@ function getRenderSession() {
   return renderSession;
 }
 
-async function renderHtmlToPdf(html) {
+function toDataUrl(html) {
   const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
   if (dataUrl.length > MAX_DATA_URL_LENGTH) {
     throw new ReportPdfError("invalid-input", "The report is too large to export.");
   }
+  return dataUrl;
+}
 
+// `documents` is the same report from the largest type to the smallest. The first one that Chromium puts on exactly
+// one page of the selected paper is the result.
+async function renderReportPdf(documents, paper) {
   const renderWindow = new BrowserWindow({
     show: false,
     width: 816,
@@ -233,25 +271,34 @@ async function renderHtmlToPdf(html) {
   renderWindow.webContents.on("will-navigate", (event) => event.preventDefault());
 
   try {
-    const buffer = await withTimeout(
-      (async () => {
-        await renderWindow.loadURL(dataUrl);
-        // The report is a print document that declares its own page with CSS @page (paper size, margins on
-        // every page, "page / pages" in the footer margin; see src/components/utils/reportHtml.ts).
-        // preferCSSPageSize makes Chromium use that page. Letter stays as the fallback for an HTML document
-        // that declares none, and matches the iOS export. The size of this hidden window is irrelevant:
-        // the PDF is laid out for the paper, never for a window or a phone screen.
-        // printBackground keeps the tinted summary, recommendation and disclaimer panels.
-        return renderWindow.webContents.printToPDF({
-          pageSize: "Letter",
-          printBackground: true,
-          preferCSSPageSize: true,
-        });
-      })(),
-      RENDER_TIMEOUT_MS
-    );
-    assertValidPdf(buffer);
-    return buffer;
+    let overflow = null;
+    for (const html of documents) {
+      const dataUrl = toDataUrl(html);
+      const buffer = await withTimeout(
+        (async () => {
+          await renderWindow.loadURL(dataUrl);
+          // The report is a print document that declares its own paper with CSS @page (see
+          // src/components/utils/reportHtml.ts). preferCSSPageSize makes Chromium use that page, and `pageSize`
+          // is the same selection for a document that declares none. The size of this hidden window is
+          // irrelevant: the PDF is laid out for the paper, never for a window or a phone screen.
+          // printBackground keeps the tinted panels.
+          return renderWindow.webContents.printToPDF({
+            pageSize: paper,
+            printBackground: true,
+            preferCSSPageSize: true,
+          });
+        })(),
+        RENDER_TIMEOUT_MS
+      );
+      try {
+        await assertReportPdf(buffer, paper);
+        return buffer;
+      } catch (error) {
+        if (!(error instanceof ReportPdfError) || error.code !== "page-overflow") throw error;
+        overflow = error;
+      }
+    }
+    throw overflow;
   } catch (error) {
     if (error instanceof ReportPdfError) throw error;
     console.error("[report-pdf] render failed:", error && error.message ? error.message : error);
@@ -437,8 +484,8 @@ async function saveWithDialog(window, buffer, fileName, labels, dialogTitle) {
   return { ok: true, status: "saved", filePath: targetPath, confirmed };
 }
 
-async function runSave({ html, fileName, labels }, window) {
-  const pdf = await renderHtmlToPdf(html);
+async function runSave({ documents, paper, fileName, labels }, window) {
+  const pdf = await renderReportPdf(documents, paper);
   return saveWithDialog(window, pdf, fileName, labels, labels.saveTitle || "Save Health Report");
 }
 
@@ -447,14 +494,14 @@ async function runDownload({ buffer, fileName, labels }, window) {
   return saveWithDialog(window, buffer, fileName, labels, labels.saveTitle || "Save PDF");
 }
 
-async function runShare({ html, fileName, labels }, window) {
+async function runShare({ documents, paper, fileName, labels }, window) {
   if (process.platform !== "darwin") {
     // Only macOS exposes a native share sheet to Electron. Elsewhere, sharing falls back to
     // saving the file so the user can attach it themselves; the result says "saved".
-    return runSave({ html, fileName, labels }, window);
+    return runSave({ documents, paper, fileName, labels }, window);
   }
 
-  const pdf = await renderHtmlToPdf(html);
+  const pdf = await renderReportPdf(documents, paper);
   const shared = await writeShareFile(fileName, pdf);
   try {
     // ShareMenu has no completion callback: the system sheet owns the outcome from here, so
@@ -511,4 +558,4 @@ function registerReportPdfIpc({ getMainWindow, getAppOrigin }) {
   handle(DOWNLOAD_CHANNEL, parseDownloadPayload, runDownload);
 }
 
-module.exports = { registerReportPdfIpc, cleanupStaleShareFiles };
+module.exports = { registerReportPdfIpc, cleanupStaleShareFiles, assertReportPdf };

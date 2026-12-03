@@ -3,7 +3,8 @@
 //
 // Pipeline: HTML -> expo-print (fallback: react-native-html-to-pdf) -> move into a private,
 // properly named export folder -> validate the file (exists, non-empty, "%PDF-" header,
-// "%%EOF" trailer) -> hand it to the OS share sheet. On iOS the share sheet is also how the
+// "%%EOF" trailer, exactly one page of the selected paper; if it spills onto a second page the
+// next smaller version of the report is tried) -> hand it to the OS share sheet. On iOS the share sheet is also how the
 // user saves to Files ("Save to Files"), so Save PDF and Share Report both use it.
 // The report never leaves the device except by the user's own choice in that sheet.
 
@@ -17,6 +18,9 @@ import {
   ReportPdfInput,
   ReportPdfOptions,
   ReportPdfOutcome,
+  reportHtmlCandidates,
+  reportPaperDimensions,
+  validateReportPdfBytes,
 } from "./reportPdfShared";
 
 const PDF_MIME_TYPE = "application/pdf";
@@ -44,6 +48,10 @@ type HtmlToPdfModule = {
     html: string;
     fileName: string;
     directory?: string;
+    width: number;
+    height: number;
+    padding: number;
+    bgColor: string;
   }) => Promise<{ filePath?: string | null }>;
 };
 
@@ -103,14 +111,34 @@ const pruneStaleExports = async (root: string): Promise<void> => {
   }
 };
 
-const generateWithExpoPrint = async (html: string): Promise<string> => {
-  const printed = await Print.printToFileAsync({ html, base64: false });
+/**
+ * Page size handed to the native generators. Android's print APIs take whole points (A4 = 595 x 842); passing the
+ * fraction lets it be cut down to 841, a page shorter than A4. iOS takes the exact size.
+ */
+const nativePageSize = (paper: ReportPdfInput["paper"]) => {
+  const { width, height } = reportPaperDimensions(paper);
+  return Platform.OS === "android"
+    ? { width: Math.round(width), height: Math.round(height) }
+    : { width, height };
+};
+
+const generateWithExpoPrint = async (html: string, paper: ReportPdfInput["paper"]): Promise<string> => {
+  const printed = await Print.printToFileAsync({
+    html,
+    ...nativePageSize(paper),
+    margins: { top: 0, right: 0, bottom: 0, left: 0 },
+    // Android only: the PDF must not change with the phone's accessibility font size.
+    ...(Platform.OS === "android" ? { textZoom: 100 } : {}),
+    base64: false,
+  });
   // expo-print on iOS can resolve with an error object instead of rejecting when the PDF
   // data is missing, which leaves `uri` undefined. A page count of 0 is a PDF with no pages.
   if (!printed || typeof printed.uri !== "string" || printed.uri.length === 0) {
     throw new Error("expo-print returned no file");
   }
   const uri = toFileUri(printed.uri);
+  // Only "no pages" is judged here. Android estimates `numberOfPages` from the web view's height rather than from the
+  // file, so the page count is read from the PDF itself in validatePdfFile.
   if (typeof printed.numberOfPages === "number" && printed.numberOfPages < 1) {
     await deleteQuietly(uri);
     throw new Error("expo-print produced a PDF with no pages");
@@ -128,7 +156,7 @@ const loadHtmlToPdf = (): HtmlToPdfModule | null => {
   }
 };
 
-const generateWithHtmlToPdf = async (html: string): Promise<string> => {
+const generateWithHtmlToPdf = async (html: string, paper: ReportPdfInput["paper"]): Promise<string> => {
   const converter = loadHtmlToPdf();
   if (!converter) {
     throw new Error("react-native-html-to-pdf is not available");
@@ -137,6 +165,10 @@ const generateWithHtmlToPdf = async (html: string): Promise<string> => {
     html,
     fileName: `HealthAge_report_${Date.now().toString(36)}`,
     directory: "Documents",
+    ...nativePageSize(paper),
+    padding: 0,
+    // iOS paints an off-white page behind the document unless told otherwise.
+    bgColor: "#FFFFFF",
   });
   if (!result?.filePath) {
     throw new Error("react-native-html-to-pdf returned no file path");
@@ -154,7 +186,7 @@ const readBase64 = (uri: string, position: number, length: number): Promise<stri
   });
 
 /** Throws ReportPdfError("invalid-pdf") unless the file is a complete, non-empty PDF. */
-const validatePdfFile = async (uri: string): Promise<number> => {
+const validatePdfFile = async (uri: string, paper: ReportPdfInput["paper"]): Promise<number> => {
   const info = await FileSystem.getInfoAsync(uri, { size: true });
   if (!info.exists || info.isDirectory) {
     throw new ReportPdfError("invalid-pdf", "The PDF file was not created.");
@@ -180,6 +212,13 @@ const validatePdfFile = async (uri: string): Promise<number> => {
     if (!/startxref\s+\d+\s*%%EOF/.test(tail)) {
       throw new ReportPdfError("invalid-pdf", "The generated PDF is damaged, so it was not used.");
     }
+    const encoded = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+    const binary = decode(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    await validateReportPdfBytes(bytes, paper);
+  } else {
+    throw new ReportPdfError("invalid-pdf", "This device cannot validate the generated PDF.");
   }
 
   return info.size;
@@ -197,27 +236,39 @@ const createValidatedPdf = async (input: ReportPdfInput): Promise<GeneratedPdf> 
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
   const target = `${dir}${sanitizeFileName(input.fileName)}`;
 
-  const generators: Array<{ name: string; run: () => Promise<string> }> = [
-    { name: "expo-print", run: () => generateWithExpoPrint(input.html) },
-    { name: "react-native-html-to-pdf", run: () => generateWithHtmlToPdf(input.html) },
+  const generators: Array<{ name: string; run: (html: string) => Promise<string> }> = [
+    { name: "expo-print", run: (html) => generateWithExpoPrint(html, input.paper) },
+    { name: "react-native-html-to-pdf", run: (html) => generateWithHtmlToPdf(html, input.paper) },
   ];
+  let overflowError: ReportPdfError | null = null;
+  let validationError: ReportPdfError | null = null;
 
   for (const generator of generators) {
-    let produced: string | null = null;
-    try {
-      produced = await generator.run();
-      await FileSystem.moveAsync({ from: produced, to: target });
-      produced = null; // moved; `target` now owns the file
-      const size = await validatePdfFile(target);
-      return { uri: target, dir, size };
-    } catch (error) {
-      console.warn(`[report-pdf] ${generator.name} could not produce a valid PDF:`, error);
-      await deleteQuietly(produced);
-      await deleteQuietly(target);
+    for (const html of reportHtmlCandidates(input)) {
+      let produced: string | null = null;
+      try {
+        produced = await generator.run(html);
+        await FileSystem.moveAsync({ from: produced, to: target });
+        produced = null; // moved; `target` now owns the file
+        const size = await validatePdfFile(target, input.paper);
+        return { uri: target, dir, size };
+      } catch (error) {
+        await deleteQuietly(produced);
+        await deleteQuietly(target);
+        if (error instanceof ReportPdfError && error.code === "page-overflow") {
+          overflowError = error;
+          continue; // try the next smaller version with the same generator
+        }
+        if (error instanceof ReportPdfError && error.code === "invalid-pdf") validationError = error;
+        console.warn(`[report-pdf] ${generator.name} could not produce a valid PDF:`, error);
+        break; // not a size problem: try the other generator
+      }
     }
   }
 
   await deleteQuietly(dir);
+  if (overflowError) throw overflowError;
+  if (validationError) throw validationError;
   throw new ReportPdfError(
     "generation-failed",
     "The report could not be converted to a PDF on this device."

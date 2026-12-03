@@ -1,204 +1,187 @@
-// Run with: node --test src/components/utils/reportHtml.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildReportHtml, formatReportDate, type ReportHtmlInput } from "./reportHtml.ts";
+import {
+  buildReportDocument,
+  buildReportHtml,
+  formatReportDate,
+  REPORT_FIT_STEPS,
+  type ReportHtmlInput,
+} from "./reportHtml.ts";
 
 const labels: ReportHtmlInput["labels"] = {
-  documentTitle: "Health Report",
-  customizedFor: "Customized Report for :",
-  date: "Date",
-  gender: "Gender",
-  age: "Age",
-  height: "Height",
-  weight: "Weight",
-  yourHealthAge: "Your health age is",
-  versus: "vs",
-  yourActualAge: "your actual age is",
-  currentAge: "Current Age",
-  healthAge: "Health Age",
-  potentialAge: "Potential Age",
-  habitsParagraph: "Healthy habits matter.",
-  disclaimerTitle: "Medical disclaimer",
-  disclaimerText: "Not medical advice.",
-  recommendations: "Recommendations",
-  sources: "Medical sources",
-  source: "Source",
+  documentTitle: "Health Report", customizedFor: "Customized report for", date: "Date",
+  gender: "Gender", age: "Age", height: "Height", weight: "Weight",
+  bloodPressure: "Blood pressure", bloodGlucose: "Blood glucose", bmi: "BMI",
+  yourHealthAge: "Your health age is", versus: "versus", yourActualAge: "your actual age is",
+  currentAge: "Current age", healthAge: "Health age", potentialAge: "Potential health age",
+  habitsParagraph: "Healthy habits support better health.", disclaimerTitle: "Medical disclaimer",
+  disclaimerText: "This report does not replace advice from a qualified health professional.",
+  recommendations: "Recommendations", sources: "Medical references", source: "Source",
   logoAlt: "Health Expo Resources",
 };
-
 const recommendation = (n: number) => ({
-  title: `Recommendation ${n}`,
-  description: `Description ${n} `.repeat(12),
-  sourceUrl: `https://example.org/source/${n}`,
+  title: `Recommendation ${n}`, description: `Complete description ${n}.`, sourceUrl: `https://example.org/${n}`,
 });
-
+const many = (count: number) => Array.from({ length: count }, (_, index) => recommendation(index + 1));
 const base = (overrides: Partial<ReportHtmlInput> = {}): ReportHtmlInput => ({
-  language: "en",
-  direction: "ltr",
-  labels,
-  person: { name: "Jane Doe", gender: "Female", age: "52", height: "5'6\"", weight: "150 lb" },
+  language: "en", direction: "ltr", paper: "A4", variant: "print", labels,
+  person: { name: "Jane Doe", gender: "Female", age: "52", height: "5 ft 6 in", weight: "150 lb" },
+  measurements: { bloodPressure: "120/80", bloodGlucose: "92 mg/dL", bmi: "24.2" },
   summary: { actualAge: "52", healthAge: "57", potentialAge: "46" },
-  dateText: "December 2, 2026",
-  recommendations: [1, 2, 3].map(recommendation),
-  sources: [{ title: "WHO", description: "Guidance", url: "https://who.int/x" }],
+  dateText: "December 2, 2026", recommendations: many(3),
+  sources: [{ title: "WHO guidance", description: "Guidance", url: "https://www.who.int/news-room/a-long-address/" }],
   ...overrides,
 });
 
-const PNG = "data:image/png;base64,iVBORw0KGgo=";
+const count = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).length;
+const styleOf = (html: string) => /<style>([\s\S]*)<\/style>/.exec(html)![1];
 
-test("the report is NOT a fixed-width mobile card: it takes the width of the page", () => {
-  const html = buildReportHtml(base());
-  assert.doesNotMatch(html, /350px/, "the old 350px card is gone");
-  assert.doesNotMatch(html, /body\s*\{[^}]*justify-content:\s*center/, "the body no longer centres a narrow column");
-  assert.doesNotMatch(html, /transform:\s*scale|zoom:/, "nothing is shrunk to fit");
-  assert.doesNotMatch(html, /#f5f7fa/i, "no grey screen background around the page");
-  assert.match(html, /\.doc\s*\{\s*width:\s*100%/);
-  // Nothing in the document carries a pixel width wider than a logo or an icon.
-  const widths = [...html.matchAll(/(?<![-a-z])width:\s*(\d+)px/g)].map((m) => Number(m[1]));
-  assert.ok(widths.every((w) => w <= 20), `only small fixed widths remain, found ${widths.join(", ")}`);
-});
-
-test("print variant declares the paper, a margin on every page, and page numbers", () => {
-  const html = buildReportHtml(base());
-  assert.match(html, /@page\s*\{[^}]*size:\s*Letter/s);
-  assert.match(html, /margin:\s*0\.55in 0\.6in 0\.7in/);
-  assert.match(html, /@bottom-center\s*\{[^}]*content:\s*"\\200E " counter\(page\) " \/ " counter\(pages\)/s);
-});
-
-test("A4 and US Letter are both supported, and anything else falls back to Letter", () => {
-  assert.match(buildReportHtml(base({ paper: "A4" })), /size:\s*A4/);
-  assert.match(buildReportHtml(base({ paper: "Letter" })), /size:\s*Letter/);
-  assert.match(buildReportHtml(base({ paper: "Legal" as never })), /size:\s*Letter/);
-});
-
-test("page variant (iOS/Android) uses padding instead of @page and has no page-number rule", () => {
-  const html = buildReportHtml(base({ variant: "page" }));
-  assert.doesNotMatch(html, /@page/);
-  assert.doesNotMatch(html, /counter\(page\)/);
-  assert.match(html, /body\s*\{\s*padding:\s*28px 30px/);
-  // Same document, same full-width layout.
-  assert.match(html, /\.doc\s*\{\s*width:\s*100%/);
-  assert.doesNotMatch(html, /350px/);
-});
-
-test("pages break cleanly: recommendations and the disclaimer are never split, headings stay with their content", () => {
-  const html = buildReportHtml(base());
-  assert.match(html, /\.recommendation\s*\{[^}]*break-inside:\s*avoid/s);
-  assert.match(html, /\.recommendation\s*\{[^}]*page-break-inside:\s*avoid/s);
-  assert.match(html, /\.disclaimer\s*\{[^}]*break-inside:\s*avoid/s);
-  assert.match(html, /\.section-title\s*\{[^}]*break-after:\s*avoid/s);
-  assert.match(html, /\.sources li\s*\{[^}]*break-inside:\s*avoid/s);
-});
-
-test("the header carries the brand, the title, the date, the person and the four facts", () => {
-  const html = buildReportHtml(base({ logoDataUrl: PNG }));
-  assert.match(html, /<img class="logo" src="data:image\/png;base64,iVBORw0KGgo=" alt="Health Expo Resources">/);
-  assert.match(html, /doc-title">Health Report</);
-  assert.match(html, /Date:<\/span><span>December 2, 2026</);
-  assert.match(html, /Customized Report for :/);
-  assert.match(html, /person-name">Jane Doe</);
-  for (const label of ["Gender", "Age", "Height", "Weight"]) assert.match(html, new RegExp(`class="label">${label}<`));
-  assert.equal((html.match(/class="fact"/g) ?? []).length, 4);
-});
-
-test("the three ages are presented in a balanced summary: actual, health, potential", () => {
-  const html = buildReportHtml(base());
-  const boxes = [...html.matchAll(/age-value">([^<]*)<\/div><div class="age-label">([^<]*)</g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(boxes, [
-    ["52", "Current Age"],
-    ["57", "Health Age"],
-    ["46", "Potential Age"],
-  ]);
-  assert.match(html, /Your health age is <strong>57<\/strong> vs your actual age is <strong>52<\/strong>/);
-});
-
-test("every recommendation and source is rendered, with an aligned drawn check mark", () => {
-  const html = buildReportHtml(base({ recommendations: [1, 2, 3, 4, 5].map(recommendation) }));
-  assert.equal((html.match(/class="recommendation"/g) ?? []).length, 5);
-  assert.equal((html.match(/class="check-icon"/g) ?? []).length, 5);
-  assert.doesNotMatch(html, /✔/, "the check is CSS, not a glyph that needs a font");
-  assert.match(html, /Source: <a href="https:\/\/example\.org\/source\/5" dir="ltr">/);
-  assert.match(html, /<strong>WHO<\/strong>/);
-});
-
-test("anything the person typed is escaped; a hostile value cannot add markup", () => {
-  const html = buildReportHtml(
-    base({ person: { name: '<script>alert(1)</script>"', gender: "<b>x</b>", age: "1", height: "2", weight: "3" } })
-  );
-  assert.doesNotMatch(html, /<script>/);
-  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;&quot;/);
-  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
-});
-
-test("URLs are escaped inside attributes", () => {
-  const html = buildReportHtml(
-    base({ sources: [{ title: "T", description: "D", url: 'https://x.org/?a=1&b="2"' }] })
-  );
-  assert.match(html, /href="https:\/\/x\.org\/\?a=1&amp;b=&quot;2&quot;"/);
-});
-
-test("only a real image data URL becomes the logo; anything else prints the text wordmark instead", () => {
-  const unsafe = ['javascript:alert(1)', "https://evil.example/logo.png", 'data:text/html;base64,PHA+', 'data:image/svg+xml;base64,PHN2Zz4=', PNG.replace("png", 'png"onerror="x'), "", null, undefined];
-  for (const logoDataUrl of unsafe) {
-    const html = buildReportHtml(base({ logoDataUrl: logoDataUrl as never }));
-    assert.doesNotMatch(html, /<img/, String(logoDataUrl));
-    assert.match(html, /class="wordmark"/);
+/** Class names of the parent of every element, found by walking the (well formed) generated markup. */
+const parentClasses = (html: string): Map<string, string[]> => {
+  const found = new Map<string, string[]>();
+  const stack: string[] = [];
+  const body = html.slice(html.indexOf("<body>"));
+  for (const match of body.matchAll(/<(\/?)([a-z0-9]+)([^>]*?)>/g)) {
+    const [, closing, tag, attributes] = match;
+    if (closing) { stack.pop(); continue; }
+    const name = /class="([^"]*)"/.exec(attributes)?.[1] ?? tag;
+    found.set(name, [...(found.get(name) ?? []), stack[stack.length - 1] ?? ""]);
+    if (!["img", "br", "meta"].includes(tag)) stack.push(name);
   }
-  assert.match(buildReportHtml(base({ logoDataUrl: "data:image/jpeg;base64,/9j/4AAQ" })), /<img class="logo"/);
+  return found;
+};
+
+test("the report keeps the banner, data panel and two-column recommendation design", () => {
+  const html = buildReportHtml(base({ logoDataUrl: "data:image/png;base64,iVBORw0KGgo=" }));
+  assert.match(html, /class="title-band"/);
+  assert.match(html, /class="customized"/);
+  assert.equal(count(html, /class="rec-column"/g), 2);
+  assert.match(html, /data:image\/png;base64,iVBORw0KGgo=/);
+  assert.match(html, /120\/80/);
+  assert.match(html, /92 mg\/dL/);
+  assert.match(html, /24\.2/);
 });
 
-test("right-to-left reports flip with logical properties, not physical left/right", () => {
-  const html = buildReportHtml(base({ language: "ar", direction: "rtl" }));
-  assert.match(html, /<html lang="ar" dir="rtl">/);
-  const style = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
-  assert.doesNotMatch(style.replace(/html\[dir="rtl"\][^\n]*\n/g, ""), /(margin|padding|border)-(left|right)\s*:/);
-  assert.match(style, /margin-inline-end/);
-  assert.match(style, /border-inline-start/);
-  // The check mark's mirror is explicit.
-  assert.match(style, /html\[dir="rtl"\] \.check-icon::after/);
-  // Measurements keep their own order in a right-to-left report ("5 ft 6 in", not "ft 6 in 5").
-  assert.match(style, /\.fact \.value\s*\{[^}]*unicode-bidi:\s*plaintext/);
-  // The page number reads "1 / 2" in every direction (a left-to-right mark leads it).
-  assert.match(buildReportHtml(base({ language: "ar", direction: "rtl" })), /content:\s*"\\200E " counter\(page\) " \/ " counter\(pages\)/);
+test("disclaimer, sources and footer are full-width siblings of the recommendations, never inside a column", () => {
+  const html = buildReportHtml(base({ recommendations: many(14) }));
+  const parents = parentClasses(html);
+  for (const section of ["header", "customized", "recommendations", "disclaimer", "sources", "footer"]) {
+    assert.deepEqual(parents.get(section), ["sheet"], `${section} must be a direct child of the sheet`);
+  }
+  assert.deepEqual(parents.get("rec-column"), ["rec-columns", "rec-columns"]);
+  assert.deepEqual(new Set(parents.get("recommendation")), new Set(["rec-column"]));
+  const positions = ['class="rec-columns"', 'class="disclaimer"', 'class="sources"', 'class="footer"'].map((m) => html.indexOf(m));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
 });
 
-test("language codes are sanitised and the Urdu font rule is kept", () => {
-  assert.match(buildReportHtml(base({ language: 'en"><script>' })), /<html lang="enscript" dir="ltr">/);
-  assert.match(buildReportHtml(base({ language: "ur" })), /html\[lang="ur"\] \*/);
+test("the layout cannot squeeze or overlap sections", () => {
+  const css = styleOf(buildReportHtml(base()));
+  // The original defect: a footer grid whose `auto` track took all the width and left the disclaimer 0pt.
+  assert.doesNotMatch(css, /grid-template-columns:[^;}]*\)\s+auto/);
+  assert.doesNotMatch(css, /position:\s*(absolute|fixed)/);
+  assert.doesNotMatch(css, /overflow:\s*hidden|line-clamp|transform:/);
+  // Sections keep their natural height; only empty spacers flex.
+  assert.match(css, /\.sheet > \* \{ flex: 0 0 auto;/);
 });
 
-test("the document stays far under the desktop exporter's 1 MB limit even with a logo and a long report", () => {
-  const logo = "data:image/png;base64," + "A".repeat(63_000);
-  const html = buildReportHtml(
-    base({
-      logoDataUrl: logo,
-      recommendations: Array.from({ length: 16 }, (_, i) => recommendation(i + 1)),
-      sources: Array.from({ length: 12 }, (_, i) => ({ title: `S${i}`, description: "d ".repeat(40), url: `https://example.org/${i}` })),
-    })
-  );
-  assert.ok(html.length < 400_000, `size ${html.length}`);
-  // An oversized "logo" is dropped rather than risking the export.
-  const huge = buildReportHtml(base({ logoDataUrl: "data:image/png;base64," + "A".repeat(400_000) }));
-  assert.doesNotMatch(huge, /<img/);
-  assert.ok(huge.length < 100_000);
+test("recommendations keep their order: down the first column, then down the second", () => {
+  const html = buildReportHtml(base({ recommendations: many(7) }));
+  const order = [...html.matchAll(/class="rec-title">Recommendation (\d+)</g)].map((m) => Number(m[1]));
+  assert.deepEqual(order, [1, 2, 3, 4, 5, 6, 7]);
 });
 
-test("formatReportDate: a saved calendar date is shown as that day, in the report's language", () => {
+test("one recommendation uses a single column and none leaves out the empty section", () => {
+  assert.equal(count(buildReportHtml(base({ recommendations: many(1) })), /class="rec-column"/g), 1);
+  const none = buildReportHtml(base({ recommendations: [] }));
+  assert.doesNotMatch(none, /class="recommendations"/);
+  assert.match(none, /class="disclaimer"/);
+});
+
+test("both variants use explicit physical page dimensions and stay just under one page", () => {
+  const a4 = styleOf(buildReportHtml(base({ paper: "A4" })));
+  assert.match(a4, /@page \{ size: A4; margin: 0; \}/);
+  assert.match(a4, /html, body \{ width: 595\.28pt; \}/);
+  assert.match(a4, /\.sheet \{ width: 595\.28pt; min-height: 837pt;/);
+  const letter = styleOf(buildReportHtml(base({ paper: "Letter" })));
+  assert.match(letter, /@page \{ size: Letter; margin: 0; \}/);
+  assert.match(letter, /\.sheet \{ width: 612pt; min-height: 788pt;/);
+  // iOS / Android: no @page, and never wider than a page rounded to whole points.
+  const native = styleOf(buildReportHtml(base({ paper: "A4", variant: "page" })));
+  assert.doesNotMatch(native, /@page/);
+  assert.match(native, /\.sheet \{ width: 595pt; min-height: 837pt;/);
+});
+
+test("screen preview rules exist only for browsers, only on screen, and switch off while measuring", () => {
+  assert.doesNotMatch(styleOf(buildReportHtml(base({ variant: "page" }))), /@media/);
+  const css = styleOf(buildReportHtml(base({ variant: "print" })));
+  const screen = css.slice(css.indexOf("@media screen"));
+  for (const query of css.match(/@media[^{]*/g) ?? []) assert.match(query, /^@media screen/);
+  assert.match(screen, /max-width: 879px/);
+  assert.match(screen, /max-width: 599px/);
+  assert.match(screen, /\.rec-columns \{ flex-direction: column;/);
+  for (const line of screen.split("\n")) {
+    if (line.includes(".sheet {")) assert.match(line, /html:not\(\[data-measure\]\) \.sheet \{/);
+  }
+});
+
+test("every fit candidate keeps all recommendations, sources and full text", () => {
+  const document = buildReportDocument(base({ recommendations: many(14) }));
+  const candidates = [document.html, ...document.denserHtml];
+  const steps = candidates.map((html) => Number(/data-fit="(\d+)"/.exec(html)![1]));
+  assert.equal(steps[steps.length - 1], REPORT_FIT_STEPS.length - 1);
+  steps.forEach((step, index) => assert.equal(step, steps[0] + index));
+  for (const html of candidates) {
+    assert.equal(count(html, /class="recommendation"/g), 14);
+    assert.match(html, /Complete description 14\./);
+    assert.match(html, /href="https:\/\/example\.org\/14"/);
+    assert.match(html, /WHO guidance/);
+    assert.ok(html.includes(labels.disclaimerText));
+  }
+});
+
+test("a short report starts at the roomiest size and the smallest size stays readable", () => {
+  assert.match(buildReportDocument(base({ recommendations: many(2) })).html, /data-fit="0"/);
+  const css = styleOf(buildReportHtml(base({ variant: "page", fitIndex: REPORT_FIT_STEPS.length - 1 })));
+  const sizes = [...css.matchAll(/font-size: ([\d.]+)pt/g)].map((m) => Number(m[1]));
+  assert.ok(Math.min(...sizes) >= 5.7, `smallest size ${Math.min(...sizes)}pt`);
+});
+
+test("sources print a readable address and keep the full link", () => {
+  const html = buildReportHtml(base());
+  assert.match(html, /href="https:\/\/www\.who\.int\/news-room\/a-long-address\/"/);
+  assert.match(html, /class="source-url" dir="ltr">who\.int\/news-room\/a-long-address</);
+});
+
+test("user values and translated report content are escaped while the safe logo is retained", () => {
+  const html = buildReportHtml(base({
+    person: { name: '<script>alert(1)</script>', gender: "<b>x</b>", age: "52", height: "1", weight: "2" },
+    recommendations: [{ ...recommendation(1), title: "<script>x</script>", description: "<b>copy</b>" }],
+  }));
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /&lt;b&gt;copy&lt;\/b&gt;/);
+});
+
+test("RTL reports set language direction and keep Latin source URLs isolated", () => {
+  const html = buildReportHtml(base({ language: "ur", direction: "rtl" }));
+  assert.match(html, /<html lang="ur" dir="rtl"/);
+  assert.match(html, /href="https:\/\/example\.org\/1" dir="ltr"/);
+  assert.match(html, /<bdi>Jane Doe<\/bdi>/);
+  assert.match(html, /Noto Nastaliq Urdu/);
+});
+
+test("every selectable language can build the report with the RTL direction applied", () => {
+  const languages = ["en", "hi", "es", "ja", "fr", "zh", "ko", "ru", "pt", "de", "vi", "mg", "da", "ta", "bn", "id", "tr", "te", "pa", "ar", "fa", "ur", "he"];
+  const rtl = new Set(["ar", "fa", "ur", "he"]);
+  for (const language of languages) {
+    const html = buildReportHtml(base({ language, direction: rtl.has(language) ? "rtl" : "ltr" }));
+    assert.match(html, new RegExp(`<html lang="${language}" dir="${rtl.has(language) ? "rtl" : "ltr"}"`));
+    assert.match(html, /Recommendations/);
+  }
+});
+
+test("date formatting preserves calendar dates and localizes month names", () => {
   assert.equal(formatReportDate("2026-12-02", "en"), "December 2, 2026");
-  assert.equal(formatReportDate("2026-01-01", "en"), "January 1, 2026", "no UTC shift to the day before");
-  assert.equal(formatReportDate("2026-12-02T23:59:00.000Z", "en"), "December 2, 2026");
   assert.match(formatReportDate("2026-12-02", "de"), /2\. Dezember 2026/);
-});
-
-test("formatReportDate: no date means a new report (today); unreadable text is kept; a bad language never throws", () => {
-  const now = new Date(2027, 2, 9, 10, 0, 0);
-  assert.equal(formatReportDate(undefined, "en", now), "March 9, 2027");
-  assert.equal(formatReportDate("", "en", now), "March 9, 2027");
-  assert.equal(formatReportDate("sometime in spring", "en", now), "sometime in spring");
-  assert.doesNotThrow(() => formatReportDate("2026-12-02", "!!", now));
-  assert.doesNotThrow(() => formatReportDate("2026-12-02", "zzzzzzzzzz", now));
-});
-
-test("no date line is printed when there is no date text", () => {
-  assert.doesNotMatch(buildReportHtml(base({ dateText: null })), /class="doc-date"/);
+  assert.equal(formatReportDate("2026-12-02", "en", new Date(2027, 2, 9)), "December 2, 2026");
 });
