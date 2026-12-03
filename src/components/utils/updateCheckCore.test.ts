@@ -6,6 +6,7 @@ import {
   buildUpdateCheckResult,
   getUpdateNoticeKey,
   isAnsweredUpdateCheck,
+  isBlockingUpdate,
   isRetryableUnavailableReason,
   isSafeUpdateUrl,
   parseAppVersionResponse,
@@ -35,6 +36,9 @@ test("accepts the backend response", () => {
     updateUrl: PLAY_URL,
     releaseNotes: "Performance improvements and bug fixes.",
     releasedAt: "2026-11-26T00:00:00.000Z",
+    title: null,
+    updateType: null,
+    announcementId: null,
   });
 });
 
@@ -50,6 +54,9 @@ test("null and missing fields become null", () => {
     updateUrl: null,
     releaseNotes: null,
     releasedAt: null,
+    title: null,
+    updateType: null,
+    announcementId: null,
   });
 });
 
@@ -110,6 +117,9 @@ test("builds an update-available result from the response and the evaluation", (
     updateAvailable: true,
     mandatoryUpdate: false,
     updateUrl: PLAY_URL,
+    title: null,
+    updateType: null,
+    announcementId: null,
     releaseNotes: "Performance improvements and bug fixes.",
     releasedAt: "2026-11-26T00:00:00.000Z",
     checkedAt: 1_000,
@@ -258,4 +268,145 @@ test("a clock that moved backwards does not block checks", () => {
     shouldStartUpdateCheck({ now: 0, lastAttemptAt: 10 * HOUR, lastAnsweredAt: 10 * HOUR, lastResult: answered(10 * HOUR), ...timing }),
     true
   );
+});
+
+/* ------------------------------------------------------------------ admin announcements (App Updates) */
+
+const announcement = (overrides: Record<string, unknown> = {}) =>
+  response({
+    title: "HealthAge 1.0.4",
+    updateType: "mandatory",
+    announcementId: "0b7a7c0e-2a0e-4b87-8b53-0a3c3d5b9b11",
+    minimumSupportedVersion: "1.0.3",
+    latestVersion: "1.0.4",
+    ...overrides,
+  });
+
+const evaluated = (current: string, overrides: Record<string, unknown> = {}, platform: "android" | "web" = "android") => {
+  const policy = parseAppVersionResponse(announcement({ platform, ...overrides }), platform);
+  assert.ok(policy);
+  return buildUpdateCheckResult({
+    platform,
+    currentVersion: current,
+    currentBuild: null,
+    policy,
+    evaluation: evaluateAppVersion({
+      currentVersion: current,
+      latestVersion: policy.latestVersion,
+      minimumSupportedVersion: policy.minimumSupportedVersion,
+    }),
+    checkedAt: 1_000,
+  });
+};
+
+test("reads an administrator's announcement: its title and whether it is mandatory", () => {
+  const policy = parseAppVersionResponse(announcement(), "android");
+  assert.equal(policy?.title, "HealthAge 1.0.4");
+  assert.equal(policy?.updateType, "mandatory");
+  assert.equal(parseAppVersionResponse(announcement({ updateType: "optional", minimumSupportedVersion: null }), "android")?.updateType, "optional");
+});
+
+test("drops an update type of the wrong kind without rejecting the answer or making it mandatory", () => {
+  for (const bad of [{ updateType: "forced" }, { updateType: 1 }, { updateType: "MANDATORY" }, { updateType: null }]) {
+    const policy = parseAppVersionResponse(announcement(bad), "android");
+    assert.ok(policy, JSON.stringify(bad));
+    assert.equal(policy.updateType, null, JSON.stringify(bad));
+  }
+  assert.equal(parseAppVersionResponse(announcement({ title: 42 }), "android")?.title, null, "a title that is not text is dropped, the rest is kept");
+  assert.equal(parseAppVersionResponse(announcement({ title: "   " }), "android")?.title, null);
+  assert.equal(parseAppVersionResponse(announcement({ title: "x".repeat(500) }), "android")?.title?.length, 200);
+});
+
+test("the update link is the one for the asking platform, and only if it is a plain https link", () => {
+  const url = "https://apps.apple.com/in/app/health-age/id6744716742";
+  assert.equal(parseAppVersionResponse(announcement({ platform: "ios", updateUrl: url }), "ios")?.updateUrl, url);
+  assert.equal(parseAppVersionResponse(announcement({ platform: "ios", updateUrl: "javascript:alert(1)" }), "ios")?.updateUrl, null);
+  // An answer meant for another platform is not used at all.
+  assert.equal(parseAppVersionResponse(announcement({ platform: "ios", updateUrl: url }), "android"), null);
+});
+
+test("an installed version below the minimum of a mandatory announcement blocks the app", () => {
+  const result = evaluated("1.0.2");
+  assert.equal(result.status, "update-required");
+  assert.equal(result.mandatoryUpdate, true);
+  assert.equal(result.updateType, "mandatory");
+  assert.equal(isBlockingUpdate(result, false), true);
+});
+
+test("a version at or above the minimum is offered the update, never blocked", () => {
+  const atMinimum = evaluated("1.0.3");
+  assert.equal(atMinimum.status, "update-available");
+  assert.equal(atMinimum.updateAvailable, true);
+  assert.equal(isBlockingUpdate(atMinimum, false), false);
+
+  const latest = evaluated("1.0.4");
+  assert.equal(latest.updateAvailable, false);
+  assert.equal(isBlockingUpdate(latest, false), false);
+
+  // Numbers, not text: 1.0.10 is newer than 1.0.9.
+  assert.equal(evaluated("1.0.10", { latestVersion: "1.0.11", minimumSupportedVersion: "1.0.9" }).status, "update-available");
+  assert.equal(evaluated("1.0.9", { latestVersion: "1.0.11", minimumSupportedVersion: "1.0.10" }).status, "update-required");
+});
+
+test("an optional announcement, or one from the backend's configuration alone, never blocks", () => {
+  const optional = evaluated("1.0.0", { updateType: "optional", minimumSupportedVersion: null });
+  assert.equal(optional.status, "update-available");
+  assert.equal(isBlockingUpdate(optional, false), false);
+
+  // The configuration's own minimum (no announcement): required wording, but still postponable as before.
+  const configuration = evaluated("1.0.0", { updateType: undefined, title: undefined });
+  assert.equal(configuration.status, "update-required");
+  assert.equal(configuration.updateType, null);
+  assert.equal(isBlockingUpdate(configuration, false), false);
+});
+
+test("nothing blocks unless the latest check was answered", () => {
+  const required = evaluated("1.0.0");
+  assert.equal(isBlockingUpdate(required, false), true);
+  assert.equal(isBlockingUpdate(required, true), false, "a failed check (offline, server error) lifts it");
+  assert.equal(isBlockingUpdate(null, false), false);
+  assert.equal(isBlockingUpdate(unavailableUpdateCheckResult("network-error", { platform: "android" }, 0), false), false);
+});
+
+test("a required update with nowhere to go is not blocking, except on the web where the page reloads", () => {
+  assert.equal(isBlockingUpdate(evaluated("1.0.0", { updateUrl: null }), false), false);
+  assert.equal(isBlockingUpdate(evaluated("1.0.0", { updateUrl: "http://example.com/app" }), false), false);
+  assert.equal(isBlockingUpdate(evaluated("1.0.0", { updateUrl: null }, "web"), false), true);
+});
+
+test("a required update is rechecked as often as after a failure, so withdrawing it lifts the block soon", () => {
+  const required = evaluated("1.0.0");
+  const base = { lastAttemptAt: 0, lastAnsweredAt: 0, lastResult: required, ...timing };
+  assert.equal(shouldStartUpdateCheck({ ...base, now: 1 * MINUTE }), false);
+  assert.equal(shouldStartUpdateCheck({ ...base, now: 5 * MINUTE }), true);
+  // An ordinary answer keeps the long interval.
+  const ordinary = { lastAttemptAt: 0, lastAnsweredAt: 0, lastResult: evaluated("1.0.3"), ...timing };
+  assert.equal(shouldStartUpdateCheck({ ...ordinary, now: 5 * MINUTE }), false);
+  assert.equal(shouldStartUpdateCheck({ ...ordinary, now: 6 * HOUR }), true);
+});
+
+test("a withdrawn announcement is simply no longer in the answer: the next check reports no update", () => {
+  const withdrawn = parseAppVersionResponse(
+    { platform: "android", latestVersion: null, minimumSupportedVersion: null, updateUrl: PLAY_URL, releaseNotes: null, releasedAt: null },
+    "android"
+  );
+  assert.ok(withdrawn);
+  const result = buildUpdateCheckResult({
+    platform: "android",
+    currentVersion: "1.0.0",
+    currentBuild: null,
+    policy: withdrawn,
+    evaluation: evaluateAppVersion({ currentVersion: "1.0.0", latestVersion: null, minimumSupportedVersion: null }),
+    checkedAt: 2_000,
+  });
+  assert.equal(result.status, "no-update-info");
+  assert.equal(isBlockingUpdate(result, false), false);
+  assert.equal(getUpdateNoticeKey(result), null);
+});
+
+test("the same update is one notice for the session, and a different one is shown again (no repeated popups)", () => {
+  const required = evaluated("1.0.0");
+  const dismissed = new Set([getUpdateNoticeKey(required) as string]);
+  assert.equal(shouldShowUpdateNotice(required, dismissed), false);
+  assert.equal(shouldShowUpdateNotice(evaluated("1.0.0", { latestVersion: "1.0.5" }), dismissed), true);
 });

@@ -24,7 +24,19 @@ export type AppVersionPolicy = {
   updateUrl: string | null;
   releaseNotes: string | null;
   releasedAt: string | null;
+  /**
+   * Only set while an administrator's announcement is published for this platform (Admin Site -> App Updates). null for an
+   * answer from the backend's configuration, and for a backend that predates announcements.
+   */
+  title: string | null;
+  /** "mandatory" or "optional" for an announcement, null otherwise. Only a "mandatory" announcement can block the app. */
+  updateType: AppUpdateType | null;
+  /** The announcement's id, when there is one. Remembers which mandatory update a person has already been thanked for. */
+  announcementId: string | null;
 };
+
+/** What an administrator chose for an announcement. */
+export type AppUpdateType = "optional" | "mandatory";
 
 /** Why no update information could be produced. */
 export type UpdateCheckUnavailableReason =
@@ -94,6 +106,11 @@ export type UpdateCheckResult = {
   mandatoryUpdate: boolean;
   /** https link to the store or download page for this platform, or null. */
   updateUrl: string | null;
+  /** The administrator's title for this update, when there is one. */
+  title: string | null;
+  /** Set when the answer is an administrator's announcement. */
+  updateType: AppUpdateType | null;
+  announcementId: string | null;
   releaseNotes: string | null;
   /** ISO 8601 UTC date-time, or null. */
   releasedAt: string | null;

@@ -6,6 +6,7 @@
 // app config (app.json) and can differ from the native project that was actually built.
 import { Platform } from "react-native";
 
+import { nativeInstalledInfo } from "./installedAppInfo";
 import { isMacCatalyst } from "./platform";
 import type { InstalledAppInfo } from "./updateCheckTypes";
 
@@ -27,29 +28,14 @@ const loadExpoApplication = (): ExpoApplicationModule | null => {
   }
 };
 
-const cleanValue = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() ? value.trim() : null;
-
+// Read from the installed binary on every call, never cached: after an update this is the NEW version. The rules for what
+// the values mean on iOS and on Android live in installedAppInfo.ts, where each platform is tested.
 export const getInstalledAppInfo = async (): Promise<InstalledAppInfo> => {
-  if (Platform.OS !== "android" && Platform.OS !== "ios") {
-    return { platform: null, version: null, build: null, unavailableReason: "unsupported-platform" };
-  }
-
-  // A Mac Catalyst build reports Platform.OS === "ios" but is not the iPhone/iPad App Store build the
-  // "ios" entry describes, and the backend has no Mac App Store entry: do not guess a destination.
-  if (isMacCatalyst()) {
-    return { platform: null, version: null, build: null, unavailableReason: "unknown-distribution-channel" };
-  }
-
-  const platform = Platform.OS === "android" ? "android" : "ios";
-  const application = loadExpoApplication();
-  const version = cleanValue(application?.nativeApplicationVersion);
-  const build = cleanValue(application?.nativeBuildVersion);
-
-  return {
-    platform,
-    version,
-    build,
-    unavailableReason: version ? null : "unknown-installed-version",
-  };
+  const application = Platform.OS === "android" || Platform.OS === "ios" ? loadExpoApplication() : null;
+  return nativeInstalledInfo({
+    os: Platform.OS,
+    isMacCatalyst: isMacCatalyst(),
+    version: application?.nativeApplicationVersion,
+    build: application?.nativeBuildVersion,
+  });
 };

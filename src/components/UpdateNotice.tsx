@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useUpdateCheck } from "../context/updateCheckContext";
 import { openAppUpdate } from "./utils/appUpdateActions";
 import { useDirection } from "./utils/rtl";
-import { shouldShowUpdateNotice } from "./utils/updateCheckCore";
+import { isBlockingUpdate, shouldShowUpdateNotice } from "./utils/updateCheckCore";
 
 /**
  * The app update notice. Mounted once (App.tsx), so there is never more than one.
@@ -16,17 +16,21 @@ import { shouldShowUpdateNotice } from "./utils/updateCheckCore";
  * stays usable around it, and it cannot collide with the app's own dialogs. It appears only when the
  * check found an update, never for "unavailable", "up-to-date" or "no-update-info", and at most once
  * per app session for each version: "Later" (or a successful "Update Now") hides it until the app is
- * started again. A required update is explained more firmly but can be postponed the same way, so
- * nothing (sign-in, navigation, saved reports) is ever blocked, online or offline.
+ * started again. A required update that comes only from the backend's configuration is explained more
+ * firmly but can be postponed the same way. The one exception is a MANDATORY announcement an
+ * administrator published: that is MandatoryUpdateGate's full screen (see isBlockingUpdate), and this
+ * notice stays out of its way.
  */
 const UpdateNotice: React.FC = () => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { textAlign } = useDirection();
-  const { result, dismissedNoticeKeys, dismissUpdateNotice } = useUpdateCheck();
+  const { result, lastAttemptFailed, dismissedNoticeKeys, dismissUpdateNotice } = useUpdateCheck();
   const [opening, setOpening] = React.useState(false);
 
   if (!shouldShowUpdateNotice(result, dismissedNoticeKeys)) return null;
+  // Held by the full-screen "Update required" instead.
+  if (isBlockingUpdate(result, lastAttemptFailed)) return null;
 
   const mandatory = result.mandatoryUpdate;
 
@@ -52,7 +56,7 @@ const UpdateNotice: React.FC = () => {
         accessibilityLiveRegion="polite"
       >
         <Text style={[styles.title, textAlign]}>
-          {t(mandatory ? "appUpdateRequiredTitle" : "appUpdateAvailableTitle")}
+          {result.title ?? t(mandatory ? "appUpdateRequiredTitle" : "appUpdateAvailableTitle")}
         </Text>
         <Text style={[styles.message, textAlign]}>
           {t(mandatory ? "appUpdateRequiredMessage" : "appUpdateAvailableMessage")}

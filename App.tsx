@@ -10,6 +10,7 @@ import { AuthProvider } from "./src/context/authContext";
 import { ReportSyncProvider } from "./src/context/reportSyncContext";
 import { UpdateCheckProvider } from "./src/context/updateCheckContext";
 import UpdateNotice from "./src/components/UpdateNotice";
+import MandatoryUpdateGate from "./src/components/MandatoryUpdateGate";
 import { initDatabase } from "./src/components/utils/database";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Text, View, ActivityIndicator } from "react-native";
@@ -161,7 +162,7 @@ const App: React.FC = () => {
             </View>
           ) : null}
           <ErrorBoundary>
-            {/* App update check: background only, renders no UI and blocks nothing. */}
+            {/* App update check: runs in the background and renders no UI itself (UpdateNotice and MandatoryUpdateGate do). */}
             <UpdateCheckProvider>
             <AuthProvider>
               <SubscriptionProvider>
@@ -179,8 +180,10 @@ const App: React.FC = () => {
               </ReportSyncProvider>
               </SubscriptionProvider>
             </AuthProvider>
-            {/* One update notice for the whole app, above every screen; never blocks anything. */}
+            {/* One update notice for the whole app, above every screen; it can be postponed. */}
             <UpdateNotice />
+            {/* The "Update required" screen: only for a mandatory update an administrator published, and only while a check says so. */}
+            <MandatoryUpdateGate />
             </UpdateCheckProvider>
           </ErrorBoundary>
           <WebPreloader visible={showWebPreloader} />
