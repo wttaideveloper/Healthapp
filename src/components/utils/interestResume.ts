@@ -22,8 +22,16 @@ export type InterestResumeParams = {
     blood_glucose_mmol_points: string;
     selectedWeightUnit: string;
     selectedHeightUnit: string;
+    selectedWaistUnit?: string;
+    waist_Circumference_In?: string;
+    waist_Circumference_In_points?: string;
+    waist_Circumference_Cm?: string;
+    waist_Circumference_Cm_points?: string;
   };
 };
+
+/** Left undefined when absent, so the form keeps what it has instead of being handed an empty answer. */
+const optionalString = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 
 export const resolveInterestReportName = (editedName: string, previousName?: string): string =>
   editedName.trim() || previousName?.trim() || "Unknown";
@@ -66,6 +74,11 @@ export const buildInterestResumeParams = (
       blood_glucose_mmol_points: typeof data.blood_glucose_mmol_points === "string" ? data.blood_glucose_mmol_points : "",
       selectedWeightUnit: typeof data.selectedWeightUnit === "string" ? data.selectedWeightUnit : "Lb",
       selectedHeightUnit: typeof data.selectedHeightUnit === "string" ? data.selectedHeightUnit : "ft in",
+      selectedWaistUnit: optionalString(data.selectedWaistUnit),
+      waist_Circumference_In: optionalString(data.waist_Circumference_In),
+      waist_Circumference_In_points: optionalString(data.waist_Circumference_In_points),
+      waist_Circumference_Cm: optionalString(data.waist_Circumference_Cm),
+      waist_Circumference_Cm_points: optionalString(data.waist_Circumference_Cm_points),
     },
   };
 };

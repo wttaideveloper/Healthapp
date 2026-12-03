@@ -190,12 +190,6 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
   const questionSourceUrl = getQuestionSourceUrl(
     questionsData[currentIndex].question
   );
-  console.log(
-    route.params.heightValue,
-    route.params.weightValue,
-    "height, weight "
-  );
-
   // const [totalScore, setTotalScore] = React.useState(0);
   const [questionsText, setQuestionsText] = React.useState("");
   // const [age, setAge] = React.useState("21");

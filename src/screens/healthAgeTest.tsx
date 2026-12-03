@@ -1330,17 +1330,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     ? waistOptionsIn.map((age) => ({ label: age, value: age }))
                     : waistOptionsCm.map((age) => ({ label: age, value: age }))
                 }
-                onChange={({ item }) =>
-                  selectedWaistUnit == "In"
-                    ? setValue((prev) => ({
-                      ...prev,
-                      waist_Circumference_In: item.label,
-                    }))
-                    : setValue((prev) => ({
-                      ...prev,
-                      waist_Circumference_Cm: item.label,
-                    }))
-                }
+                onChange={({ item }) => {
+                  const inches = selectedWaistUnit == "In";
+                  const field = inches ? "waist_Circumference_In" : "waist_Circumference_Cm";
+                  // A remount reports where the wheel was placed, which must not replace a typed value such as 37.5 or 62.
+                  if (!shouldAcceptWheelValue(value[field], item.label, inches ? waistOptionsIn : waistOptionsCm, inches ? "32" : "81")) return;
+                  setValue((prev) => ({ ...prev, [field]: item.label }));
+                }}
                 renderItem={(props) => {
                   return (
                     <View
@@ -2283,9 +2279,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   bloodGlucose_mmol: value.blood_glucose_mmol,
                   blood_glucose_mmol_points: value.blood_glucose_mmol_points,
                   selectedGlucoseUnit: selectedGlucoseUnit,
+                  // The unit goes last: after a resume `value` also holds a unit, which is stale once the switch is used.
                   ...waistCircumferenceResumeFields({
-                    selectedWaistUnit,
                     ...value,
+                    selectedWaistUnit,
                   }),
                   fasting: switchValue == "fasting" ? true : false,
                   selectedHeightUnit: selectedHeightUnit,

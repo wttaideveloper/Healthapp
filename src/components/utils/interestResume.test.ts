@@ -25,6 +25,22 @@ test("report navigation reconstructs the Interest screen with report inputs and 
   assert.equal(params.reportData.bloodPressureSys, "120");
 });
 
+test("the waist answer and its unit survive the trip from the report back to Interests", () => {
+  const waist = {
+    selectedWaistUnit: "cm", waist_Circumference_In: "32", waist_Circumference_In_points: "",
+    waist_Circumference_Cm: "94", waist_Circumference_Cm_points: "",
+  };
+  const required = { age: "42", heightValue: "5.6", weightValue: "145" };
+
+  const params = buildInterestResumeParams({ ...required, ...waist }, answers);
+  assert.ok(params);
+  for (const [key, value] of Object.entries(waist)) {
+    assert.equal(params.reportData[key as keyof typeof waist], value, key);
+  }
+  // An older report without a waist answer must not hand the form an empty one.
+  assert.equal(buildInterestResumeParams(required, answers)?.reportData.waist_Circumference_Cm, undefined);
+});
+
 test("reports without a complete assessment payload have no Interest return target", () => {
   assert.equal(buildInterestResumeParams(undefined, answers), null);
   assert.equal(buildInterestResumeParams({ age: "42", heightValue: "5.6", weightValue: "145" }, answers.slice(0, 11)), null);

@@ -38,6 +38,7 @@ import { confirmDialog, notify } from "../components/utils/notify";
 import { useTranslation } from "react-i18next";
 import { useSubscription } from "../context/subScriptionContext";
 import { isValidName } from "../components/utils/validation";
+import { waistCircumferenceResumeFields } from "../components/utils/waistCircumferenceResume";
 import { resolveInterestReportName } from "../components/utils/interestResume";
 import { useAuth } from "../context/authContext";
 import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/rtl";
@@ -346,9 +347,11 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
           selectedWeightUnit: route?.params?.reportData?.selectedWeightUnit,
           heightValue:route.params.reportData.heightValue,
           weightValue:route.params.reportData.weightValue,
+          // Carried so that Back from the report can hand the waist answer to the form again.
+          ...waistCircumferenceResumeFields(route.params.reportData),
         },
       });
-    
+
     }
   };
 
