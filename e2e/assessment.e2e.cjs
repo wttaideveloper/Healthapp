@@ -64,16 +64,21 @@ const scenarios = {
     }
   },
 
-  // Switching units must neither invent a value nor destroy the one that was entered.
+  // Switching units shows the same measurement in the other unit, never destroys the one that was entered, and with nothing
+  // entered invents nothing.
   async unitSwitchKeepsWhatWasEntered(page, { problems }) {
     await h.start(page);
     await h.name(page);
     await h.type(page, "Age", "52"); await h.forward(page);
     await h.tap(page, "Female"); await h.forward(page);
+    await h.tap(page, "cm"); await h.settle(page);
+    const empty = (await h.values(page)).join("/");
+    if (empty !== "") problems.push(`switching to cm with nothing entered invented ${empty}`);
+    await h.tap(page, "ft in"); await h.settle(page);
     await h.type(page, "Ft", "6"); await h.type(page, "In", "2"); await h.settle(page);
     await h.tap(page, "cm"); await h.settle(page);
     const metric = (await h.values(page)).join("/");
-    if (metric !== "") problems.push(`switching to cm invented ${metric}`);
+    if (metric !== "187.96") problems.push(`switching 6 ft 2 in to cm: expected 187.96, got "${metric}"`);
     await h.type(page, "cm", "188"); await h.settle(page);
     await h.tap(page, "ft in"); await h.settle(page);
     const imperial = (await h.values(page)).join("/");

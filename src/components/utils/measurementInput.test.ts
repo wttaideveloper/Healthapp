@@ -36,8 +36,12 @@ test("a decimal comma is recorded as a decimal point, nothing else changes", () 
 
 test("feet and inches: whole numbers, inches 0 to 11, together more than nothing", () => {
   for (const [ft, inch] of [["5", "11"], ["6", "0"], ["0", "11"], ["8", "3"]]) assert.equal(validateHeightFtIn(ft!, inch!), null, `${ft}/${inch}`);
-  assert.deepEqual(validateHeightFtIn("", "3"), { key: "validation.heightFtInRequired" });
-  assert.deepEqual(validateHeightFtIn("5", ""), { key: "validation.heightFtInRequired" });
+  // Nothing chosen asks for the height; one part chosen asks for the other part by name (the old single message sent a
+  // person who had already chosen the feet to look for a problem with the feet).
+  assert.deepEqual(validateHeightFtIn("", ""), { key: "validation.heightFtInRequired" });
+  assert.deepEqual(validateHeightFtIn("", "3"), { key: "validation.heightFeetRequired" });
+  assert.deepEqual(validateHeightFtIn("5", ""), { key: "validation.heightInchesRequired" });
+  assert.deepEqual(validateHeightFtIn("  ", "3"), { key: "validation.heightFeetRequired" });
   for (const inch of ["12", "40", "-1", "1.5", "x"]) assert.deepEqual(validateHeightFtIn("5", inch), { key: "validation.inchesRange" }, inch);
   for (const ft of ["-5", "5.5", "abc"]) assert.deepEqual(validateHeightFtIn(ft, "2"), invalid, ft);
   assert.deepEqual(validateHeightFtIn("0", "0"), invalid);

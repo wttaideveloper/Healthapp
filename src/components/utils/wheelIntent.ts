@@ -18,6 +18,31 @@ export const TAP_SLOP_PX = 10;
  */
 export const SCREEN_READER_SETTLE_MS = 1000;
 
+/**
+ * What a wheel is showing, judged from the text in the box it fills (never from where the wheel happens to be resting):
+ *  - "selected": the box holds a number the wheel has, and the wheel is placed on it. What is shown is what is stored.
+ *  - "empty": nothing is entered. The wheel still has to rest somewhere, but that number is only a placeholder: it is not
+ *    stored, not validated and not an answer, so it must not look like one.
+ *  - "offWheel": the box holds something the wheel cannot show (165.5 cm, 340 lb, a converted 167.64). The wheel is resting
+ *    on a stand-in number that is NOT the stored value, so it must not look selected either.
+ * The comparison is exact on purpose: it is the same one that decides where the wheel is placed.
+ */
+export type WheelSelection = "selected" | "empty" | "offWheel";
+
+export function wheelSelection(entry: string, labels: readonly string[]): WheelSelection {
+  if (entry.trim() === "") return "empty";
+  return labels.includes(entry) ? "selected" : "offWheel";
+}
+
+/**
+ * The number a tap on the wheel confirms: the one it is resting on, and only while the box is EMPTY. A box that holds
+ * something (a typed 165.5 the wheel cannot show) is never replaced by tapping the stand-in the wheel rests on.
+ */
+export function confirmableItem<Item>(selection: WheelSelection, items: readonly Item[], restingIndex: number): { index: number; item: Item } | null {
+  const item = items[restingIndex];
+  return selection === "empty" && item !== undefined ? { index: restingIndex, item } : null;
+}
+
 export type TouchPoint = { x: number; y: number };
 
 export type WheelReport = {

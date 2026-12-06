@@ -102,15 +102,185 @@ export function validateMeasurement(raw: string, fieldKey: string): RangeError |
   return null;
 }
 
-/** Feet and inches are whole numbers, inches stop at 11 (12 inches are a foot), and together they must be a height. */
+/**
+ * Feet and inches are whole numbers, inches stop at 11 (12 inches are a foot), and together they must be a height.
+ * A message names the part that is missing: with the feet chosen, "height is required" would point at the wrong box.
+ */
 export function validateHeightFtIn(feet: string, inches: string): RangeError | null {
-  if (!feet.trim() || !inches.trim()) return { key: "validation.heightFtInRequired" };
+  const noFeet = !feet.trim();
+  const noInches = !inches.trim();
+  if (noFeet && noInches) return { key: "validation.heightFtInRequired" };
+  if (noFeet) return { key: "validation.heightFeetRequired" };
+  if (noInches) return { key: "validation.heightInchesRequired" };
   const ft = wholeNumber(feet);
   const inch = wholeNumber(inches);
   if (ft === null) return { key: "validation.measurementInvalid" };
   if (inch === null || inch > 11) return { key: "validation.inchesRange" };
   if (ft * 12 + inch <= 0) return { key: "validation.measurementInvalid" };
   return null;
+}
+
+/**
+ * Waist circumference. Named in its own message: the question ("What is your waist circumference?") used to stand in for the
+ * field name, which read "What is your waist circumference? is required."
+ */
+export function validateWaist(raw: string): RangeError | null {
+  if (!raw.trim()) return { key: "validation.waistRequired" };
+  return validateMeasurement(raw, "waist");
+}
+
+/* ------------------------------------------------------------------------------------------------------------- */
+/* Unit conversion (height, weight, waist)                                                                        */
+/* ------------------------------------------------------------------------------------------------------------- */
+
+/** Exactly 2.54 by definition, so 5 ft 5 in is 165.1 cm and 5 ft 6 in is 167.64 cm with nothing left over. */
+export const CM_PER_INCH = 2.54;
+/** Exactly 0.45359237 kg by definition. */
+export const KG_PER_LB = 0.45359237;
+
+/** Highest feet a converted height may have: the feet box takes one digit. */
+const MAX_CONVERTED_FEET = 9;
+
+/** A converted number as form text: at most two decimals (what a box accepts), no trailing zeros: 167.64, 165.1, 70. */
+function conversionText(amount: number): string | null {
+  const rounded = Number(amount.toFixed(2));
+  return Number.isFinite(rounded) && rounded > 0 ? String(rounded) : null;
+}
+
+/**
+ * Feet and inches as centimetres, exactly (whole inches times 2.54: at most two decimals). null when they are not a height.
+ * Feet and inches are two whole numbers here. 5 ft 6 in is 66 inches = 167.64 cm. It is NOT 5.6 feet.
+ */
+export function feetInchesToCm(feet: string, inches: string): string | null {
+  const ft = wholeNumber(feet);
+  const inch = wholeNumber(inches);
+  if (ft === null || inch === null || inch > 11) return null;
+  const totalInches = ft * 12 + inch;
+  // Integer arithmetic first (inches x 254 hundredths of a centimetre), so there is no 2.54 floating-point residue.
+  return totalInches > 0 ? conversionText((totalInches * 254) / 100) : null;
+}
+
+/**
+ * Centimetres as feet and whole inches (the form takes whole inches), rounded to the nearest inch: 165.5 cm is 5 ft 5 in
+ * (65.16 in), 167.64 cm is 5 ft 6 in. null when the text is not a height or would need more than one digit of feet.
+ */
+export function cmToFeetInches(cm: string): { feet: string; inches: string } | null {
+  const value = parseMeasurement(cm);
+  if (value === null || value <= 0) return null;
+  const totalInches = Math.round((value * 100) / 254);
+  const feet = Math.floor(totalInches / 12);
+  if (totalInches <= 0 || feet > MAX_CONVERTED_FEET) return null;
+  return { feet: String(feet), inches: String(totalInches % 12) };
+}
+
+/** Feet and inches written the way the report stores them: "5.6" is 5 ft 6 in and "5.10" is 5 ft 10 in. */
+export function heightValueFromFeetInches(feet: string, inches: string): string {
+  return `${feet}.${inches}`;
+}
+
+/** The reverse: whatever is left of the dot is feet, whatever is right of it is inches (never a fraction of a foot). */
+export function feetInchesFromHeightValue(stored: string): { feet: string; inches: string } {
+  const [feet = "", inches = ""] = stored.split(".");
+  return { feet, inches };
+}
+
+export function lbToKg(lb: string): string | null {
+  const value = parseMeasurement(lb);
+  return value === null ? null : conversionText(value * KG_PER_LB);
+}
+
+export function kgToLb(kg: string): string | null {
+  const value = parseMeasurement(kg);
+  return value === null ? null : conversionText(value / KG_PER_LB);
+}
+
+export function inchesToCm(inches: string): string | null {
+  const value = parseMeasurement(inches);
+  return value === null ? null : conversionText((value * 254) / 100);
+}
+
+export function cmToInches(cm: string): string | null {
+  const value = parseMeasurement(cm);
+  return value === null ? null : conversionText((value * 100) / 254);
+}
+
+export type HeightUnit = "ft in" | "cm";
+export type WeightUnit = "Lb" | "Kg";
+export type WaistUnit = "In" | "cm";
+
+export type HeightEntry = { feet: string; inches: string; cm: string };
+export type WeightEntry = { lb: string; kg: string };
+export type WaistEntry = { inches: string; cm: string };
+
+/*
+ * What a unit switch shows. `source` is the unit the person LAST ENTERED the measurement in (typing or the wheel); the other
+ * unit is a conversion of it, shown but never treated as something entered, so switching back returns exactly what was
+ * typed (165.5 cm -> ft/in -> cm is 165.5 again, not 165.1). The same rules as glucoseEntryForUnit:
+ *  - target === source, or nothing entered yet (source null): the entry comes back untouched. No value is invented.
+ *  - the entered value cannot be converted (empty, half a height, not a number): the entry comes back untouched too.
+ *    Nothing the person typed is ever wiped by a switch.
+ */
+
+export function heightEntryForUnit(target: HeightUnit, entry: HeightEntry, source: HeightUnit | null): HeightEntry {
+  if (source === null || source === target) return entry;
+  if (source === "ft in") {
+    const cm = feetInchesToCm(entry.feet, entry.inches);
+    return cm === null ? entry : { ...entry, cm };
+  }
+  const converted = cmToFeetInches(entry.cm);
+  return converted === null ? entry : { ...entry, feet: converted.feet, inches: converted.inches };
+}
+
+export function weightEntryForUnit(target: WeightUnit, entry: WeightEntry, source: WeightUnit | null): WeightEntry {
+  if (source === null || source === target) return entry;
+  if (source === "Lb") {
+    const kg = lbToKg(entry.lb);
+    return kg === null ? entry : { ...entry, kg };
+  }
+  const lb = kgToLb(entry.kg);
+  return lb === null ? entry : { ...entry, lb };
+}
+
+export function waistEntryForUnit(target: WaistUnit, entry: WaistEntry, source: WaistUnit | null): WaistEntry {
+  if (source === null || source === target) return entry;
+  if (source === "In") {
+    const cm = inchesToCm(entry.inches);
+    return cm === null ? entry : { ...entry, cm };
+  }
+  const inches = cmToInches(entry.cm);
+  return inches === null ? entry : { ...entry, inches };
+}
+
+/** The unit on show, the unit the person last entered the measurement in (null: nothing yet), and both units' fields. */
+export type UnitState<Unit, Entry> = { unit: Unit; source: Unit | null; entry: Entry };
+
+/*
+ * A unit switch as one step. When the person has entered something in the unit on show but nothing has been recorded as the
+ * source yet (a draft or a resumed entry), what is on show IS the source.
+ */
+
+export function switchHeightUnit(state: UnitState<HeightUnit, HeightEntry>, target: HeightUnit): UnitState<HeightUnit, HeightEntry> {
+  if (target === state.unit) return state;
+  const { entry } = state;
+  const hasEntry = state.unit === "cm" ? entry.cm !== "" : entry.feet !== "" || entry.inches !== "";
+  const source = state.source ?? (hasEntry ? state.unit : null);
+  return { unit: target, source, entry: heightEntryForUnit(target, entry, source) };
+}
+
+export function switchWeightUnit(state: UnitState<WeightUnit, WeightEntry>, target: WeightUnit): UnitState<WeightUnit, WeightEntry> {
+  if (target === state.unit) return state;
+  const { entry } = state;
+  const hasEntry = state.unit === "Lb" ? entry.lb !== "" : entry.kg !== "";
+  const source = state.source ?? (hasEntry ? state.unit : null);
+  return { unit: target, source, entry: weightEntryForUnit(target, entry, source) };
+}
+
+export function switchWaistUnit(state: UnitState<WaistUnit, WaistEntry>, target: WaistUnit): UnitState<WaistUnit, WaistEntry> {
+  if (target === state.unit) return state;
+  const { entry } = state;
+  const hasEntry = state.unit === "In" ? entry.inches !== "" : entry.cm !== "";
+  const source = state.source ?? (hasEntry ? state.unit : null);
+  return { unit: target, source, entry: waistEntryForUnit(target, entry, source) };
 }
 
 /* ------------------------------------------------------------------------------------------------------------- */
@@ -130,6 +300,26 @@ export function shouldAcceptWheelValue(current: string, reported: string, option
   if (current === "") return true;
   const placedAt = options.includes(current) ? current : defaultLabel;
   return reported !== placedAt;
+}
+
+/**
+ * The entries after a wheel puts `field` on `reported`, or null when the report is only the wheel placing itself (nothing is
+ * written then). Only `field` can change: no other entry is initialised, completed or overwritten by it.
+ *
+ * `entries` must be the NEWEST ones - including the write made by the report just before this one. A wheel can report twice
+ * before the screen has rendered again (a quick drag away and back); judging the second report against the last render would
+ * still see the old entry, take the report for the wheel placing itself, and drop it, leaving the field on a number the wheel
+ * no longer shows. `restingLabel` null: every report is a choice (the wheel never covers a typed entry).
+ */
+export function applyWheelEntry<T extends Record<string, string>>(
+  entries: T,
+  field: keyof T & string,
+  reported: string,
+  options: readonly string[],
+  restingLabel: string | null
+): T | null {
+  if (restingLabel !== null && !shouldAcceptWheelValue(entries[field], reported, options, restingLabel)) return null;
+  return { ...entries, [field]: reported };
 }
 
 /* ------------------------------------------------------------------------------------------------------------- */
@@ -182,9 +372,17 @@ export function validateDiastolic(raw: string): RangeError | null {
   return null;
 }
 
-/** Each number is judged on its own range; the first problem found is reported. */
+/**
+ * Each number is judged on its own range; the first problem found, systolic before diastolic, is reported. With one of the
+ * two chosen the message names the other one: "blood pressure is required" would not say which number is still missing.
+ */
 export function validateBloodPressure(systolic: string, diastolic: string): RangeError | null {
-  return validateSystolic(systolic) ?? validateDiastolic(diastolic);
+  if (!systolic.trim() && !diastolic.trim()) return validateSystolic(systolic);
+  if (!systolic.trim()) return { key: "validation.systolicRequired" };
+  const systolicProblem = validateSystolic(systolic);
+  if (systolicProblem) return systolicProblem;
+  if (!diastolic.trim()) return { key: "validation.diastolicRequired" };
+  return validateDiastolic(diastolic);
 }
 
 export function systolicOptions(): string[] {
@@ -230,7 +428,12 @@ export function mmolToTenths(whole: string, point: string): number | null {
 }
 
 export function validateGlucoseMmol(whole: string, point: string): RangeError | null {
-  if (!whole.trim() || !point.trim()) return { key: "validation.fieldRequired", fieldKey: "bloodGlucoseLevel" };
+  const noWhole = !whole.trim();
+  const noPoint = !point.trim();
+  if (noWhole && noPoint) return { key: "validation.fieldRequired", fieldKey: "bloodGlucoseLevel" };
+  // One of the two wheels is chosen: say which one is not.
+  if (noWhole) return { key: "validation.glucoseMmolWholeRequired" };
+  if (noPoint) return { key: "validation.glucoseMmolPointRequired" };
   const tenths = mmolToTenths(whole, point);
   const { min, max } = GLUCOSE_MMOL_TENTHS_LIMITS;
   if (tenths === null || tenths < min || tenths > max) {

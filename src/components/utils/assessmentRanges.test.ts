@@ -223,8 +223,10 @@ test("glucose: mmol/L is accepted across the converted range and rejected beyond
   assert.equal(high?.key, "validation.glucoseMmolRange");
   assert.deepEqual(high?.values, { min: 1.1, max: 55.6 });
   assert.equal(validateGlucoseMmol("99", "9")?.key, "validation.glucoseMmolRange");
-  assert.equal(validateGlucoseMmol("", "5")?.key, "validation.fieldRequired");
-  assert.equal(validateGlucoseMmol("5", "")?.key, "validation.fieldRequired");
+  // Nothing chosen asks for the reading; one wheel chosen asks for the other one by name.
+  assert.equal(validateGlucoseMmol("", "")?.key, "validation.fieldRequired");
+  assert.equal(validateGlucoseMmol("", "5")?.key, "validation.glucoseMmolWholeRequired");
+  assert.equal(validateGlucoseMmol("5", "")?.key, "validation.glucoseMmolPointRequired");
   assert.equal(validateGlucoseMmol("-5", "5")?.key, "validation.glucoseMmolRange");
   assert.equal(validateGlucoseMmol("5", "x")?.key, "validation.glucoseMmolRange");
 });

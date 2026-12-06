@@ -14999,6 +14999,15 @@ const validationMessages: Record<string, Record<string, string>> = {
     glucoseMgRange: "Enter a whole-number glucose reading from {{min}} to {{max}} mg/dL.",
     glucoseMmolRange: "Enter a glucose reading from {{min}} to {{max}} mmol/L (one decimal place).",
     heightFtInRequired: "Height (ft/in) is required.",
+    // Each names the part still missing. A wheel resting on a number is not an answer, so these ask for one. English only until
+    // translated; every other language shows these texts in the meantime.
+    heightFeetRequired: "Select or enter the feet for your height.",
+    heightInchesRequired: "Select or enter the inches for your height.",
+    waistRequired: "Waist circumference is required.",
+    systolicRequired: "Select or enter the systolic (top) number.",
+    diastolicRequired: "Select or enter the diastolic (bottom) number.",
+    glucoseMmolWholeRequired: "Select or enter the whole number of your glucose reading.",
+    glucoseMmolPointRequired: "Select or enter the digit after the decimal point of your glucose reading.",
     selectOption: "Please select an option to continue.",
     completeQuestions: "Please complete all questions before proceeding.",
     interestRequired: "Please select at least one interest.",

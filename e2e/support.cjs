@@ -214,7 +214,8 @@ function run(scenarios, file) {
   (async () => {
     const [build, ...wanted] = process.argv.slice(2);
     if (!build) { console.error(`usage: node ${file} <web export directory> [scenario ...]`); process.exit(2); }
-    const server = await startServer(build, Number(process.env.PORT_E2E || 4791));
+    // E2E_URL: test against a dev server that is already running (http://127.0.0.1:<port>/app) instead of a web export.
+    const server = process.env.E2E_URL ? { url: process.env.E2E_URL, close: () => {} } : await startServer(build, Number(process.env.PORT_E2E || 4791));
     const browser = await launch();
     let failed = 0, ran = 0;
     const shells = [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]

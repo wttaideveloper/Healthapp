@@ -69,9 +69,10 @@ test("the assessment uses only MeasurementWheel, never the library wheel directl
   const screen = withoutComments(read("../../screens/healthAgeTest.tsx"));
   assert.doesNotMatch(screen, /WheelPickerExpo|react-native-wheel-picker-expo/);
   const wheels = screen.match(/<MeasurementWheel\b/g) ?? [];
-  const emptiness = screen.match(/\bisEmpty=\{/g) ?? [];
   assert.equal(wheels.length, 10);
-  assert.equal(emptiness.length, wheels.length, "every wheel says whether its box is empty");
+  // Every wheel is given what is stored for its box (it draws a placeholder instead of a selection when that is not a number
+  // it has): assessmentSelection.test.ts checks each one.
+  assert.doesNotMatch(screen, /\bisEmpty=\{/);
 });
 
 test("MeasurementWheel passes a position on only when the gesture memory accepts it", () => {
@@ -90,10 +91,12 @@ test("no measurement is filled in before the person enters it", () => {
   }
 });
 
-test("switching the height unit neither clears what was entered nor fills anything in", () => {
+test("switching the height unit shows a conversion of what was entered and never a number of its own", () => {
   const screen = withoutComments(read("../../screens/healthAgeTest.tsx"));
-  const start = screen.indexOf("setSelectedHeightUnit(unit);");
+  const start = screen.indexOf("const handleHeightUnitChange");
   assert.ok(start >= 0);
-  const handler = screen.slice(screen.lastIndexOf("setValue={(unit: string) => {", start), screen.indexOf("value={selectedHeightUnit}", start));
-  assert.doesNotMatch(handler, /setValue\(\(prev\)/);
+  const handler = screen.slice(start, screen.indexOf("const handleWeightUnitChange", start));
+  assert.match(handler, /switchHeightUnit\(/);
+  assert.doesNotMatch(handler, /["']\d+(\.\d+)?["']/, "no literal number, so nothing is invented");
+  assert.match(screen, /setValue=\{handleHeightUnitChange\}/);
 });

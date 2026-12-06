@@ -52,23 +52,32 @@ import {
   GLUCOSE_MMOL_WHOLE_MAX_DIGITS,
   HEALTH_AGE_TABLE_MAX_AGE,
   ageOptions as buildAgeOptions,
+  applyWheelEntry,
   diastolicOptions as buildDiastolicOptions,
+  feetInchesFromHeightValue,
   glucoseEntryForUnit,
   glucoseMgOptions as buildGlucoseMgOptions,
+  heightValueFromFeetInches,
   isBeyondHealthAgeTable,
   mmolPointOptions as buildMmolPointOptions,
   mmolWholeOptions as buildMmolWholeOptions,
   normalizeMeasurement,
   sanitizeSingleDigit,
   sanitizeWholeNumber,
-  shouldAcceptWheelValue,
+  switchHeightUnit,
+  switchWaistUnit,
+  switchWeightUnit,
   systolicOptions as buildSystolicOptions,
   validateAge,
   validateBloodPressure,
   validateGlucose,
   validateHeightFtIn,
   validateMeasurement,
+  validateWaist,
   type GlucoseUnit,
+  type HeightUnit,
+  type WaistUnit,
+  type WeightUnit,
 } from "../components/utils/assessmentRanges";
 
 type HealthAgeTestProps = DrawerScreenProps<DrawerParamList, "healthAgeTest">;
@@ -95,6 +104,8 @@ const createInitialFormValues = () => ({
   blood_glucose_mmol: "",
   blood_glucose_mmol_points: "",
 });
+
+type FormField = keyof ReturnType<typeof createInitialFormValues>;
 
 // The wheel lists are fixed by the input limits (assessmentRanges.ts), so they are built once rather than on every render.
 // The wheels and the typed boxes share those limits: whatever a wheel can land on is accepted, and a typed value outside
@@ -183,6 +194,11 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   // The unit the glucose value was last ENTERED in. A conversion shown after switching units is derived from it and never
   // replaces it, so mg/dL -> mmol/L -> mg/dL returns exactly what was typed (see glucoseEntryForUnit).
   const [glucoseSource, setGlucoseSource] = useRouteDraft<GlucoseUnit | null>(draftKey, "glucoseSource", null);
+  // The same for height, weight and waist: the unit each was last ENTERED in (typed or chosen on a wheel). The other unit is
+  // shown as a conversion of it (see heightEntryForUnit) and is never treated as an entry itself.
+  const [heightSource, setHeightSource] = useRouteDraft<HeightUnit | null>(draftKey, "heightSource", null);
+  const [weightSource, setWeightSource] = useRouteDraft<WeightUnit | null>(draftKey, "weightSource", null);
+  const [waistSource, setWaistSource] = useRouteDraft<WaistUnit | null>(draftKey, "waistSource", null);
   const [pickerRefreshKey, setPickerRefreshKey] = React.useState(0);
   useDiscardDraftWhenRouteRemoved(navigation, draftKey, ASSESSMENT_DRAFT_GROUP);
   // True once the questions were started from this form. The entries stay until a new assessment is started on it: coming
@@ -202,6 +218,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
         setStep(1);
         setSelectedAge("");
         setGlucoseSource(null);
+        setHeightSource(null);
+        setWeightSource(null);
+        setWaistSource(null);
         setValue(createInitialFormValues());
         setStepError(null);
         setPopup(true);
@@ -223,6 +242,27 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     }
   };
 
+  // The newest entries, brought up to date by every wheel write at the moment it is made. A wheel can report twice before this
+  // screen has rendered again (a quick drag away and back on a slow phone). Judging the second report against the last render
+  // would still see the old entry, treat the report as the wheel placing itself and drop it, leaving the wheel on one number
+  // and the field on another.
+  const latestValue = React.useRef(value);
+  latestValue.current = value;
+
+  /**
+   * Writes a number the person put a wheel on into its own field, and only that field. `restingLabel` is the number the wheel
+   * is placed on when it cannot show the entry (see shouldAcceptWheelValue): a report of it is then the wheel placing itself,
+   * not a choice. Returns false when nothing was written.
+   */
+  const writeWheelEntry = (field: FormField, label: string, options: readonly string[], restingLabel: string | null): boolean => {
+    const next = applyWheelEntry(latestValue.current, field, label, options, restingLabel);
+    if (next === null) return false;
+    latestValue.current = next;
+    setValue((prev) => ({ ...prev, [field]: label }));
+    if (stepError) setStepError(null);
+    return true;
+  };
+
   React.useEffect(() => {
     const resumePayload = route.params;
     if (
@@ -238,9 +278,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     const prefill = resumePayload.prefill;
     const isImperialHeight = prefill.selectedHeightUnit === "ft in";
     const isImperialWeight = prefill.selectedWeightUnit === "Lb";
-    const [heightFt = "", heightIn = ""] = isImperialHeight
-      ? (prefill.heightValue || "").split(".")
-      : ["", ""];
+    // "5.10" is 5 ft 10 in (what is left of the dot is feet, what is right of it inches), never 5.1 feet.
+    const { feet: heightFt, inches: heightIn } = isImperialHeight
+      ? feetInchesFromHeightValue(prefill.heightValue || "")
+      : { feet: "", inches: "" };
 
     setValue((prev) => ({
       ...prev,
@@ -269,6 +310,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     if (prefill.selectedGlucoseUnit) setSelectedGlucoseUnit(prefill.selectedGlucoseUnit);
     // What comes back is what was entered, in the unit that was selected when the form was left.
     setGlucoseSource(prefill.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL");
+    setHeightSource(isImperialHeight ? "ft in" : "cm");
+    setWeightSource(isImperialWeight ? "Lb" : "Kg");
+    setWaistSource(prefill.selectedWaistUnit === "cm" ? "cm" : "In");
     // "postMeals" is the toggle's own second option. "nonFasting" matched neither option, so the
     // toggle showed nothing selected after coming back from the questions (submitting was unaffected:
     // anything but "fasting" counts as post-meal).
@@ -365,10 +409,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     }
 
     if (targetStep === 6) {
-      return validateMeasurement(
-        selectedWaistUnit === "In" ? value.waist_Circumference_In : value.waist_Circumference_Cm,
-        "whatIsYourWaistCircumference"
-      );
+      return validateWaist(selectedWaistUnit === "In" ? value.waist_Circumference_In : value.waist_Circumference_Cm);
     }
 
     if (targetStep === 7) {
@@ -433,6 +474,53 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     if (stepError) setStepError(null);
   };
 
+  /**
+   * Switching height, weight or waist units shows what was entered in the other unit (the same rules as the glucose switch).
+   * The unit last entered in is the source: the other unit is derived from it, shown, and never counted as an entry, so
+   * switching back returns exactly what was entered. Nothing is invented: with nothing entered, or an entry that cannot be
+   * converted, both units stay as they are.
+   */
+  const handleHeightUnitChange = (unit: string) => {
+    const next = switchHeightUnit(
+      {
+        unit: selectedHeightUnit === "cm" ? "cm" : "ft in",
+        source: heightSource,
+        entry: { feet: value.height_Ft, inches: value.height_In, cm: value.height_Cm },
+      },
+      unit === "cm" ? "cm" : "ft in"
+    );
+    setValue((prev) => ({ ...prev, height_Ft: next.entry.feet, height_In: next.entry.inches, height_Cm: next.entry.cm }));
+    setHeightSource(next.source);
+    setSelectedHeightUnit(next.unit);
+    if (stepError) setStepError(null);
+  };
+
+  const handleWeightUnitChange = (unit: string) => {
+    const next = switchWeightUnit(
+      { unit: selectedWeightUnit === "Kg" ? "Kg" : "Lb", source: weightSource, entry: { lb: value.weight_Lb, kg: value.weight_Kg } },
+      unit === "Kg" ? "Kg" : "Lb"
+    );
+    setValue((prev) => ({ ...prev, weight_Lb: next.entry.lb, weight_Kg: next.entry.kg }));
+    setWeightSource(next.source);
+    setSelectedWeightUnit(next.unit);
+    if (stepError) setStepError(null);
+  };
+
+  const handleWaistUnitChange = (unit: string) => {
+    const next = switchWaistUnit(
+      {
+        unit: selectedWaistUnit === "cm" ? "cm" : "In",
+        source: waistSource,
+        entry: { inches: value.waist_Circumference_In, cm: value.waist_Circumference_Cm },
+      },
+      unit === "cm" ? "cm" : "In"
+    );
+    setValue((prev) => ({ ...prev, waist_Circumference_In: next.entry.inches, waist_Circumference_Cm: next.entry.cm }));
+    setWaistSource(next.source);
+    setSelectedWaistUnit(next.unit);
+    if (stepError) setStepError(null);
+  };
+
   const renderItem = () => {
     if (step == 1) {
       return (
@@ -469,7 +557,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
           ></CustomInput>
           <MeasurementWheel
             key={`age-picker-${pickerRefreshKey}`}
-            isEmpty={!value.age}
+            value={value.age}
             width={"100%"} // Use device width
             height={300}
             initialSelectedIndex={
@@ -480,10 +568,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             items={ageOptions.map((age) => ({ label: age, value: age }))}
             onChange={({ item }) => {
               // Only real wheel movement writes: a remount reports where it was placed, which must not replace a typed age.
-              if (!shouldAcceptWheelValue(value.age, item.label, ageOptions, "25")) return;
+              if (!writeWheelEntry("age", item.label, ageOptions, "25")) return;
               setSelectedAge(item.label);
-              setValue((prev) => ({ ...prev, age: item.label }));
-              if (stepError) setStepError(null);
             }}
             renderItem={(props) => {
               return (
@@ -647,6 +733,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       onChangeText={(val) => {
                         if (stepError) setStepError(null);
                         setValue((prev) => ({ ...prev, height_Cm: val }));
+                        setHeightSource("cm");
                         refreshPickerIfValid(val, heightOptionsInCm);
                       }}
                       style={[{ padding: 10 }]}
@@ -679,6 +766,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                           if (/^\d?$/.test(val)) {
                             if (stepError) setStepError(null);
                             setValue((prev) => ({ ...prev, height_Ft: val }));
+                            setHeightSource("ft in");
                             refreshPickerIfValid(val, heightOptions);
                           }
                         }}
@@ -703,6 +791,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                           if (/^\d{0,2}$/.test(val)) {
                             if (stepError) setStepError(null);
                             setValue((prev) => ({ ...prev, height_In: val }));
+                            setHeightSource("ft in");
                             refreshPickerIfValid(val, heightOptionsInInches);
                           }
                         }}
@@ -727,7 +816,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 <MeasurementWheel
                   // Key must not depend on value, otherwise the picker remounts on every change (web resets to 0).
                   key={`heightCm-picker-${selectedHeightUnit}-${pickerRefreshKey}`}
-                  isEmpty={!value.height_Cm}
+                  value={value.height_Cm}
                   width={fullPickerWidth}
                   height={300}
                   initialSelectedIndex={(() => {
@@ -743,8 +832,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     value: age,
                   }))}
                   onChange={({ item }) => {
-                    if (stepError) setStepError(null);
-                    setValue((prev) => ({ ...prev, height_Cm: item.label }));
+                    // Whatever the wheel was last put on is the entry: this wheel and the box above it are one field.
+                    if (writeWheelEntry("height_Cm", item.label, heightOptionsInCm, null)) setHeightSource("cm");
                   }}
                   renderItem={(props) => {
                     return (
@@ -776,7 +865,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 <MeasurementWheel
                   // Key must not depend on value, otherwise the picker remounts on every change (web resets to 0).
                   key={`heightFt-picker-${selectedHeightUnit}-${pickerRefreshKey}`}
-                  isEmpty={!value.height_Ft}
+                  value={value.height_Ft}
                   // width={Dimensions.get("window").width} // Use device width
                   // height={300}
                   // initialSelectedIndex={
@@ -799,8 +888,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     value: age,
                   }))}
                   onChange={({ item }) => {
-                    if (stepError) setStepError(null);
-                    setValue((prev) => ({ ...prev, height_Ft: item.label }));
+                    // Feet only. Inches are a separate field with a separate wheel: choosing one never fills in the other.
+                    if (writeWheelEntry("height_Ft", item.label, heightOptions, null)) setHeightSource("ft in");
                   }}
                   renderItem={(props) => {
                     return (
@@ -829,7 +918,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                 <MeasurementWheel
                   // Key must not depend on value, otherwise the picker remounts on every change (web resets to 0).
                   key={`heightIn-picker-${selectedHeightUnit}-${pickerRefreshKey}`}
-                  isEmpty={!value.height_In}
+                  value={value.height_In}
                   width={"50%"}
                   height={300}
                   // initialSelectedIndex={6} // Default to age 18 (index 17)
@@ -845,8 +934,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     value: age,
                   }))}
                   onChange={({ item }) => {
-                    if (stepError) setStepError(null);
-                    setValue((prev) => ({ ...prev, height_In: item.label }));
+                    if (writeWheelEntry("height_In", item.label, heightOptionsInInches, null)) setHeightSource("ft in");
                   }}
                   renderItem={(props) => {
                     return (
@@ -881,11 +969,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               title1="ft in"
               title2="cm"
               style={{ width: "40%" }}
-              setValue={(unit: string) => {
-                // Each unit keeps what was entered in it. Nothing is cleared and no value is filled in for the other.
-                if (stepError) setStepError(null);
-                setSelectedHeightUnit(unit);
-              }}
+              setValue={handleHeightUnitChange}
               value={selectedHeightUnit}
             ></Switch>
           </View>
@@ -942,6 +1026,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         onChangeText={(val) => {
                           if (stepError) setStepError(null);
                           setValue((prev) => ({ ...prev, weight_Lb: val }));
+                          setWeightSource("Lb");
                           refreshPickerIfValid(val, weightOptionsInLb);
                         }}
                         style={[{ padding: 10 }]}
@@ -995,6 +1080,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         onChangeText={(val) => {
                           if (stepError) setStepError(null);
                           setValue((prev) => ({ ...prev, weight_Kg: val }));
+                          setWeightSource("Kg");
                           refreshPickerIfValid(val, weightOptionsInKg);
                         }}
                         style={[{ padding: 10 }]}
@@ -1050,7 +1136,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               )} */}
               <MeasurementWheel
                 key={`weight-picker-${selectedWeightUnit}-${pickerRefreshKey}`}
-                isEmpty={!(selectedWeightUnit == "Lb" ? value.weight_Lb : value.weight_Kg)}
+                value={selectedWeightUnit == "Lb" ? value.weight_Lb : value.weight_Kg}
                 width={fullPickerWidth}
                 height={300}
                 // initialSelectedIndex={
@@ -1081,9 +1167,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     }))
                 }
                 onChange={({ item }) => {
-                  if (stepError) setStepError(null);
-                  const field = selectedWeightUnit == "Lb" ? "weight_Lb" : "weight_Kg";
-                  setValue((prev) => ({ ...prev, [field]: item.label }));
+                  const pounds = selectedWeightUnit == "Lb";
+                  if (writeWheelEntry(pounds ? "weight_Lb" : "weight_Kg", item.label, pounds ? weightOptionsInLb : weightOptionsInKg, null)) {
+                    setWeightSource(pounds ? "Lb" : "Kg");
+                  }
                 }}
                 renderItem={(props) => {
                   return (
@@ -1174,10 +1261,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               title1="Lb"
               title2="Kg"
               style={{ width: "40%" }}
-              setValue={(unit: string) => {
-                if (stepError) setStepError(null);
-                setSelectedWeightUnit(unit);
-              }}
+              setValue={handleWeightUnitChange}
               value={selectedWeightUnit}
             ></Switch>
           </View>
@@ -1237,6 +1321,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                             ...prev,
                             waist_Circumference_In: val,
                           }));
+                          setWaistSource("In");
                           refreshPickerIfValid(val, waistOptionsIn);
                         }}
                         style={[{ padding: 10 }]}
@@ -1272,6 +1357,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                             ...prev,
                             waist_Circumference_Cm: val,
                           }));
+                          setWaistSource("cm");
                           refreshPickerIfValid(val, waistOptionsCm);
                         }}
                         style={[{ padding: 10 }]}
@@ -1330,7 +1416,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             <>
               <MeasurementWheel
                 key={`waist-picker-${selectedWaistUnit}-${pickerRefreshKey}`}
-                isEmpty={!(selectedWaistUnit == "In" ? value.waist_Circumference_In : value.waist_Circumference_Cm)}
+                value={selectedWaistUnit == "In" ? value.waist_Circumference_In : value.waist_Circumference_Cm}
                 width={fullPickerWidth}
                 height={300}
                 initialSelectedIndex={
@@ -1353,8 +1439,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   const inches = selectedWaistUnit == "In";
                   const field = inches ? "waist_Circumference_In" : "waist_Circumference_Cm";
                   // A remount reports where the wheel was placed, which must not replace a typed value such as 37.5 or 62.
-                  if (!shouldAcceptWheelValue(value[field], item.label, inches ? waistOptionsIn : waistOptionsCm, inches ? "32" : "81")) return;
-                  setValue((prev) => ({ ...prev, [field]: item.label }));
+                  if (writeWheelEntry(field, item.label, inches ? waistOptionsIn : waistOptionsCm, inches ? "32" : "81")) {
+                    setWaistSource(inches ? "In" : "cm");
+                  }
                 }}
                 renderItem={(props) => {
                   return (
@@ -1390,10 +1477,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               title1="In"
               title2="cm"
               style={{ width: "40%" }}
-              setValue={(unit: string) => {
-                if (stepError) setStepError(null);
-                setSelectedWaistUnit(unit);
-              }}
+              setValue={handleWaistUnitChange}
               value={selectedWaistUnit}
             ></Switch>
           </View>
@@ -1514,7 +1598,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               {/* {console.log(bloodPressureOptionsDiastolic,bloodPressureOptionsDiastolic.indexOf("80"))} */}
               <MeasurementWheel
                 key={`bp-sys-picker-${pickerRefreshKey}`}
-                isEmpty={!value.blood_pressure_sys}
+                value={value.blood_pressure_sys}
                 width={"50%"}
                 height={300}
                 initialSelectedIndex={
@@ -1528,11 +1612,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   value: age,
                 }))}
                 onChange={({ item }) => {
-                  if (!shouldAcceptWheelValue(value.blood_pressure_sys, item.label, bloodPressureOptionsSystolic, "120")) return;
-                  setValue((prev) => ({
-                    ...prev,
-                    blood_pressure_sys: item.label,
-                  }));
+                  // Systolic only: the diastolic wheel and box are left exactly as they are.
+                  writeWheelEntry("blood_pressure_sys", item.label, bloodPressureOptionsSystolic, "120");
                 }}
                 renderItem={(props) => {
                   return (
@@ -1568,7 +1649,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
               ></Font>
               <MeasurementWheel
                 key={`bp-dia-picker-${pickerRefreshKey}`}
-                isEmpty={!value.blood_pressure_dia}
+                value={value.blood_pressure_dia}
                 width={"50%"}
                 height={300}
                 initialSelectedIndex={bloodPressureOptionsDiastolic.indexOf(
@@ -1582,11 +1663,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   value: age,
                 }))}
                 onChange={({ item }) => {
-                  if (!shouldAcceptWheelValue(value.blood_pressure_dia, item.label, bloodPressureOptionsDiastolic, "80")) return;
-                  setValue((prev) => ({
-                    ...prev,
-                    blood_pressure_dia: item.label,
-                  }));
+                  writeWheelEntry("blood_pressure_dia", item.label, bloodPressureOptionsDiastolic, "80");
                 }}
                 renderItem={(props) => {
                   return (
@@ -1809,7 +1886,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             <>
               <MeasurementWheel
                 key={`glucose-picker-${selectedGlucoseUnit}-${pickerRefreshKey}`}
-                isEmpty={!(selectedGlucoseUnit == "mg/dL" ? value.blood_glucose_mg : value.blood_glucose_mmol)}
+                value={selectedGlucoseUnit == "mg/dL" ? value.blood_glucose_mg : value.blood_glucose_mmol}
                 width={selectedGlucoseUnit == "mg/dL" ? "100%" : "50%"}
                 height={300}
                 initialSelectedIndex={
@@ -1832,16 +1909,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   // replace a typed reading the wheel cannot show.
                   const isMg = selectedGlucoseUnit == "mg/dL";
                   const accepted = isMg
-                    ? shouldAcceptWheelValue(value.blood_glucose_mg, item.label, bloodGlucoseMgOptions, "100")
-                    : shouldAcceptWheelValue(value.blood_glucose_mmol, item.label, bloodGlucoseMmolOptions, "5");
-                  if (!accepted) return;
-                  setGlucoseSource(selectedGlucoseUnit == "mg/dL" ? "mg/dL" : "mmol/L");
-                  if (stepError) setStepError(null);
-                  if (selectedGlucoseUnit == "mg/dL") {
-                    setValue((prev) => ({ ...prev, blood_glucose_mg: item.label }));
-                  } else {
-                    setValue((prev) => ({ ...prev, blood_glucose_mmol: item.label }));
-                  }
+                    ? writeWheelEntry("blood_glucose_mg", item.label, bloodGlucoseMgOptions, "100")
+                    : writeWheelEntry("blood_glucose_mmol", item.label, bloodGlucoseMmolOptions, "5");
+                  if (accepted) setGlucoseSource(isMg ? "mg/dL" : "mmol/L");
                 }}
                 renderItem={(props) => {
                   return (
@@ -1882,7 +1952,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   ></Font>
                   <MeasurementWheel
                     key={`glucosemmolPoints-picker-${selectedGlucoseUnit}-${pickerRefreshKey}`}
-                    isEmpty={!value.blood_glucose_mmol_points}
+                    value={value.blood_glucose_mmol_points}
                     width={"50%"}
                     height={300}
                     initialSelectedIndex={
@@ -1896,13 +1966,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       value: age,
                     }))}
                     onChange={({ item }) => {
-                      if (!shouldAcceptWheelValue(value.blood_glucose_mmol_points, item.label, bloodGlucoseMmolPointsOptions, "4")) return;
-                      setGlucoseSource("mmol/L");
-                      if (stepError) setStepError(null);
-                      setValue((prev) => ({
-                        ...prev,
-                        blood_glucose_mmol_points: item.label,
-                      }));
+                      // The decimal digit only: the whole-number wheel keeps whatever it holds, including nothing.
+                      if (writeWheelEntry("blood_glucose_mmol_points", item.label, bloodGlucoseMmolPointsOptions, "4")) setGlucoseSource("mmol/L");
                     }}
                     renderItem={(props) => {
                       return (
@@ -2281,7 +2346,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   selectedWeightUnit: selectedWeightUnit,
                   heightValue:
                     selectedHeightUnit == "ft in"
-                      ? value.height_Ft + "." + value.height_In
+                      ? heightValueFromFeetInches(value.height_Ft, value.height_In)
                       : normalizeMeasurement(value.height_Cm),
                   weightValue: normalizeMeasurement(selectedWeightUnit == "Lb" ? value.weight_Lb : value.weight_Kg),
                 });
