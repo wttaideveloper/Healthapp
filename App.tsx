@@ -17,6 +17,8 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Text, View, ActivityIndicator } from "react-native";
 import ErrorBoundary from "./src/components/ErrorBoundary";
 import FatalError from "./src/components/FatalError";
+import GlobalErrorNotice, { useGlobalErrors } from "./src/components/GlobalErrorNotice";
+import { globalErrors } from "./src/components/utils/globalErrors";
 import WebPreloader from "./src/components/WebPreloader";
 import { useTranslation } from "react-i18next";
 
@@ -25,7 +27,10 @@ const session = Platform.OS === "web" && typeof window !== "undefined" ? startWe
 
 const App: React.FC = () => {
   const { t } = useTranslation();
-  const [fatalError, setFatalError] = React.useState<string | null>(null);
+  // The full-screen error: only a failure while the app starts (see utils/globalErrors.ts). Errors thrown while
+  // React renders are the ErrorBoundary's; everything else that nothing caught is ignored, logged, or shown as
+  // a small notice, and never covers a working app.
+  const { fatal: fatalError } = useGlobalErrors();
   const [isBootReady, setIsBootReady] = React.useState(false);
   const [isNavReady, setIsNavReady] = React.useState(false);
   const [showWebPreloader, setShowWebPreloader] = React.useState(Platform.OS === "web");
@@ -91,20 +96,14 @@ const App: React.FC = () => {
     normalizeTitle();
     const timer = setInterval(normalizeTitle, 800);
 
+    // Both listeners only hand the error to the policy, which decides what it is and what, if anything, to show.
+    // They used to turn every error and every rejection, at any time, into a permanent crash screen.
     const onError = (event: ErrorEvent) => {
-      const message =
-        event.error instanceof Error
-          ? event.error.stack ?? event.error.message
-          : String(event.message);
-      setFatalError(message);
+      globalErrors.report(event.error ?? event.message, "window-error");
     };
 
     const onUnhandledRejection = (event: PromiseRejectionEvent) => {
-      const reason =
-        event.reason instanceof Error
-          ? event.reason.stack ?? event.reason.message
-          : String(event.reason);
-      setFatalError(reason);
+      globalErrors.report(event.reason, "unhandled-rejection");
     };
 
     window.addEventListener("error", onError);
@@ -158,6 +157,8 @@ const App: React.FC = () => {
       <SafeAreaProvider>
         <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
           {fatalError ? <FatalError details={fatalError} /> : null}
+          {/* A slim row above the app (not over it) for an error that does not stop the app. */}
+          <GlobalErrorNotice />
           <ErrorBoundary>
             {/* App update check: runs in the background and renders no UI itself (UpdateNotice and MandatoryUpdateGate do). */}
             <UpdateCheckProvider>
@@ -169,6 +170,8 @@ const App: React.FC = () => {
                   linking={linking}
                   documentTitle={documentTitle}
                   onReady={() => {
+                    // The first screen is up: an error from here on is not a failure to start.
+                    globalErrors.markRunning();
                     setIsNavReady(true);
                     session?.capture(() => navigationRef.getRootState());
                   }}

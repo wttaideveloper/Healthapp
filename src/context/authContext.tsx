@@ -10,7 +10,8 @@ import React, {
 } from "react";
 import { AppState } from "react-native";
 import { AUTH_STORAGE_KEY } from "../components/utils/authStorageKey";
-import { setUnauthorizedHandler } from "../components/utils/api";
+import { endSessionRequests, resumeSessionRequests, setUnauthorizedHandler } from "../components/utils/api";
+import { globalErrors } from "../components/utils/globalErrors";
 import {
   AuthCheckFailure,
   classifyAuthCheckError,
@@ -120,10 +121,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       accessToken: nextToken,
     };
 
+    // A different token replacing the current one ends the old session's requests too (another account
+    // signing in must not receive, or act on, what the previous account's calls were still fetching).
+    const replacedToken = sessionRef.current?.token;
     await runSessionWrite(async () => {
       sessionEventRef.current += 1;
       await AsyncStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(payload));
     });
+    if (replacedToken && replacedToken !== nextToken) endSessionRequests(replacedToken);
+    resumeSessionRequests(nextToken);
     sessionRef.current = { token: nextToken, user: nextUser };
     setUser(nextUser);
     setAccessToken(nextToken);
@@ -137,7 +143,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearSession = async () => {
     // Synchronously and FIRST: from this instant no scheduled or in-flight check may act on the old
     // session, even before the storage write below has finished.
+    const endedToken = sessionRef.current?.token;
     sessionRef.current = null;
+    // Still synchronously: the old session's requests that are in flight are cancelled, and any later call
+    // with its token is refused (utils/api.ts), so nothing can reach the server as the previous user, or
+    // fail "in the background" after the person has signed out.
+    endSessionRequests(endedToken);
+    globalErrors.sessionEnded();
     await runSessionWrite(async () => {
       sessionEventRef.current += 1;
       await AsyncStorage.removeItem(AUTH_STORAGE_KEY);
@@ -280,7 +292,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!session) {
       return;
     }
-    void validateStoredSession(session.token, session.user, { quiet: true });
+    // Nobody awaits a background check, so a failure inside it (a storage error while clearing the session) is
+    // logged here instead of surfacing as an unhandled rejection.
+    validateStoredSession(session.token, session.user, { quiet: true }).catch((error) => {
+      console.warn("Background session check failed:", error);
+    });
   }, [validateStoredSession]);
 
   // Centralised 401 handling: ANY authenticated API request that the server rejects with 401 (see
@@ -303,6 +319,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     return () => setUnauthorizedHandler(null);
   }, [revalidateInBackground]);
+
+  // Lets the global error policy (utils/globalErrors.ts) ask, at any instant, whether somebody is signed in.
+  // It reads the same synchronous reference every check here trusts, not React state, which is a render
+  // behind a sign-out: a background failure arriving in that gap is still recognised as "after sign-out".
+  useEffect(() => {
+    globalErrors.setSignedInProbe(() => sessionRef.current !== null);
+    return () => globalErrors.setSignedInProbe(null);
+  }, []);
 
   // Keep the session honest for as long as the app stays open: re-check when the app returns to the
   // foreground (a laptop that was asleep, a phone that left a dead zone) and on a timer. A verified

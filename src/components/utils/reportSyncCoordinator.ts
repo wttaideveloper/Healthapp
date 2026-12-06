@@ -140,6 +140,8 @@ const runSync = async (candidate: SyncSession): Promise<void> => {
     });
   } catch (error) {
     if (!isCurrent(candidate)) return;
+    // The session this pass belonged to ended while it ran (sign-out): nothing failed, and there is nothing to retry.
+    if (error instanceof ApiError && error.isCancelled) return;
     const failureKind = error instanceof ApiError
       ? classifyReportSyncFailure(error)
       : "retry";
@@ -156,7 +158,7 @@ const runSync = async (candidate: SyncSession): Promise<void> => {
         conflictCount: counts.conflicts,
         message: failureKind === "premium_required"
           ? "Upgrade to Pro to sync full report history or report edits. Your saved reports remain on this device."
-          : error.message || "This change is not available for this account. Your saved reports remain on this device.",
+          : (error instanceof Error && error.message) || "This change is not available for this account. Your saved reports remain on this device.",
       });
       return;
     }
@@ -215,7 +217,11 @@ export const syncReportsNow = (reason = "manual"): Promise<void> => {
     return inFlight;
   }
   void reason; // retained for diagnostics without logging private data
-  inFlight = runSync(candidate).finally(() => {
+  // runSync reports every expected failure through the snapshot. What can still reject is a storage or
+  // programming error; callers fire this and forget it, so it must not surface as an unhandled rejection.
+  inFlight = runSync(candidate).catch((error) => {
+    console.error("Report synchronization stopped unexpectedly:", error);
+  }).finally(() => {
     inFlight = null;
     if (rerunRequested && session) {
       rerunRequested = false;

@@ -21,6 +21,12 @@ export class ApiError extends Error {
    * itself, so callers must not read it as "the credential was rejected".
    */
   isInvalidResponse: boolean;
+  /**
+   * The request was cancelled on purpose, because the session it was made for ended (sign-out, or another
+   * account signing in). It says nothing about the server or the network, so it is neither a network error
+   * nor a timeout, and nobody should report it or retry it.
+   */
+  isCancelled: boolean;
 
   constructor(
     message: string,
@@ -31,6 +37,7 @@ export class ApiError extends Error {
       isNetworkError?: boolean;
       isTimeout?: boolean;
       isInvalidResponse?: boolean;
+      isCancelled?: boolean;
     } = {}
   ) {
     super(message);
@@ -41,6 +48,7 @@ export class ApiError extends Error {
     this.isNetworkError = Boolean(options.isNetworkError);
     this.isTimeout = Boolean(options.isTimeout);
     this.isInvalidResponse = Boolean(options.isInvalidResponse);
+    this.isCancelled = Boolean(options.isCancelled);
   }
 }
 
@@ -77,6 +85,64 @@ const API_ROOT =
       : "";
 
 export const getApiRoot = (): string => API_ROOT;
+
+// ---------------------------------------------------------------------------------------------------------
+// A request belongs to the session whose token it carries. When that session ENDS (sign-out, or another
+// account signing in) the auth provider calls endSessionRequests(token):
+//   - every request of that session that is still in flight is aborted, and fails with an ApiError whose
+//     `isCancelled` is true (not "network", not "timeout"), so nobody reports or retries it;
+//   - any later request with that token is refused before it is sent, so a timer, retry or effect that
+//     still holds the old token cannot make an authenticated call as the previous user;
+//   - a response that arrives anyway (it was already on its way) is discarded the same way.
+// Tokens are kept as short fingerprints, not as the bearer values, so signing out does not leave them here.
+// Requests without a token (sign-in, sign-up, password reset, the update check) are unaffected.
+// ---------------------------------------------------------------------------------------------------------
+const MAX_REMEMBERED_ENDED_SESSIONS = 50;
+const endedSessions = new Set<string>();
+const inFlightBySession = new Map<string, Set<() => void>>();
+
+const sessionKey = (token: string): string => {
+  let hash = 2166136261;
+  for (let index = 0; index < token.length; index += 1) {
+    hash ^= token.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${token.length}:${(hash >>> 0).toString(16)}`;
+};
+
+const cancelledRequest = (): ApiError =>
+  new ApiError("The request was cancelled because the session ended.", {
+    code: "REQUEST_CANCELLED",
+    isCancelled: true,
+  });
+
+export const endSessionRequests = (accessToken: string | null | undefined): void => {
+  if (!accessToken) return;
+  const key = sessionKey(accessToken);
+  endedSessions.add(key);
+  while (endedSessions.size > MAX_REMEMBERED_ENDED_SESSIONS) {
+    const oldest = endedSessions.values().next().value;
+    if (oldest === undefined) break;
+    endedSessions.delete(oldest);
+  }
+  const cancels = inFlightBySession.get(key);
+  inFlightBySession.delete(key);
+  cancels?.forEach((cancel) => {
+    try {
+      cancel();
+    } catch {
+      // Cancelling one request must never stop the others from being cancelled.
+    }
+  });
+};
+
+/** A token that signs in (again) is a live session: forget that it ever ended. */
+export const resumeSessionRequests = (accessToken: string | null | undefined): void => {
+  if (accessToken) endedSessions.delete(sessionKey(accessToken));
+};
+
+const isEndedSession = (accessToken: string | null | undefined): boolean =>
+  Boolean(accessToken) && endedSessions.has(sessionKey(accessToken as string));
 
 const isAbortError = (error: unknown): boolean =>
   error instanceof Error &&
@@ -125,10 +191,12 @@ const toUserFacingHttpError = (status: number, serverMessage: string | null): st
   return `Request failed (${status}). Please try again.`;
 };
 
-export const apiRequest = async <T>(
+/** One request: fetch, timeout, error mapping. Session ownership is handled by apiRequest below. */
+const sendRequest = async <T>(
   path: string,
-  options: RequestInit = {},
-  accessToken?: string | null
+  options: RequestInit,
+  accessToken: string | null | undefined,
+  controller: AbortController
 ): Promise<T> => {
   if (!API_ROOT) {
     console.error("[API] Missing EXPO_PUBLIC_API_BASE_URL");
@@ -154,7 +222,6 @@ export const apiRequest = async <T>(
     return withSlash.startsWith("/api/v1") ? withSlash.slice("/api/v1".length) || "/" : withSlash;
   })();
 
-  const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
 
   let res: Response;
@@ -198,7 +265,9 @@ export const apiRequest = async <T>(
     const message = toUserFacingHttpError(res.status, serverMessage);
     console.warn(`[API] ${res.status} ${normalizedPath}:`, serverMessage ?? message);
 
-    if (res.status === 401 && accessToken && normalizedPath !== "/auth/me") {
+    // A 401 for a session that has already ended is the expected answer to a request that was on its way when
+    // the person signed out: it must not start a re-validation of anything.
+    if (res.status === 401 && accessToken && normalizedPath !== "/auth/me" && !isEndedSession(accessToken)) {
       try {
         unauthorizedHandler?.(accessToken);
       } catch (handlerError) {
@@ -215,4 +284,49 @@ export const apiRequest = async <T>(
   }
 
   return payload as T;
+};
+
+export const apiRequest = async <T>(
+  path: string,
+  options: RequestInit = {},
+  accessToken?: string | null
+): Promise<T> => {
+  if (!accessToken) {
+    return sendRequest<T>(path, options, accessToken, new AbortController());
+  }
+
+  // Refused before it is sent: this token's session has already ended.
+  if (isEndedSession(accessToken)) {
+    throw cancelledRequest();
+  }
+
+  const key = sessionKey(accessToken);
+  const controller = new AbortController();
+  let cancelledBySession = false;
+  const cancel = () => {
+    cancelledBySession = true;
+    controller.abort();
+  };
+  let cancels = inFlightBySession.get(key);
+  if (!cancels) {
+    cancels = new Set();
+    inFlightBySession.set(key, cancels);
+  }
+  cancels.add(cancel);
+
+  try {
+    const result = await sendRequest<T>(path, options, accessToken, controller);
+    // The answer was already on its way when the session ended: it belongs to nobody now.
+    if (cancelledBySession || isEndedSession(accessToken)) throw cancelledRequest();
+    return result;
+  } catch (error) {
+    // Whatever the old session's request failed with (the abort, a 401, a dropped connection), the person
+    // signed out first, so the only thing the caller needs to know is that it was cancelled.
+    if (cancelledBySession || isEndedSession(accessToken)) throw cancelledRequest();
+    throw error;
+  } finally {
+    const remaining = inFlightBySession.get(key);
+    remaining?.delete(cancel);
+    if (remaining && remaining.size === 0) inFlightBySession.delete(key);
+  }
 };
