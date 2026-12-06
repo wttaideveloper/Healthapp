@@ -1,4 +1,33 @@
-export const downloadPDF = async () => {
+import RNFS from "react-native-fs";
+import RNHTMLtoPDF from "react-native-html-to-pdf";
+
+/**
+ * What this template prints. It was copied out of ReportScreen's old in-component PDF code, where these were variables in
+ * scope; as a module of its own they were undeclared names (and RNFS / RNHTMLtoPDF were not imported), so they are now
+ * the function's inputs. Nothing in the app calls this: the report is saved and shared by utils/reportPdf.ts.
+ */
+export type DownloadPdfData = {
+  userName: string;
+  userGender: string;
+  userAge: string;
+  userHeight: string;
+  userWeight: string;
+  healthAge: string | number;
+  potentialAge: string | number;
+  /** The recommendation list, already as HTML (a string, as ReportScreen's old generateRecommendationsHTML was). */
+  generateRecommendationsHTML: string;
+};
+
+export const downloadPDF = async ({
+  userName,
+  userGender,
+  userAge,
+  userHeight,
+  userWeight,
+  healthAge,
+  potentialAge,
+  generateRecommendationsHTML,
+}: DownloadPdfData) => {
     const htmlContent = `
 <html lang="en">
 <head>

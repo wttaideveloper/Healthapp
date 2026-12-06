@@ -1,5 +1,5 @@
 import React from "react";
-import { createDrawerNavigator } from "@react-navigation/drawer";
+import { createDrawerNavigator, type DrawerNavigationProp } from "@react-navigation/drawer";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import BottomTabNavigator from "./BottomTabNavigator";
 import ProfileScreen from "../screens/PurchaseScreen";
@@ -50,6 +50,72 @@ import {
   type ShellState,
 } from "./shellRoutes";
 
+/**
+ * The route params of the assessment's question and interest screens: ONE definition, used by every navigator that hosts them
+ * (the drawer, the web stack and the root stack), so the lists cannot drift apart. The root stack used to keep its own copies,
+ * which had fallen behind: they lacked the blood-pressure, glucose and unit fields the form really passes, and marked fields
+ * required that the screens read as optional.
+ */
+export type QuestionsScreenParams = {
+  /** The assessment form's route, whose drafts hold the answers (screenDraft.ts). Absent for saved reports. */
+  assessmentKey?: string;
+  name?: string;
+  height?: string;
+  age?: string;
+  gender?: string;
+  weight?: string;
+  bloodGlucose?: string;
+  bloodPressure?: string;
+  fasting?: boolean;
+  selectedHeightUnit: string;
+  selectedWeightUnit: string;
+  heightValue: string;
+  weightValue: string;
+  bloodPressureSys: string;
+  bloodPressureDia: string;
+  bloodGlucose_mg: string;
+  bloodGlucose_mmol: string;
+  selectedGlucoseUnit: string;
+  blood_glucose_mmol_points: string;
+  selectedWaistUnit?: string;
+  waist_Circumference_In?: string;
+  waist_Circumference_In_points?: string;
+  waist_Circumference_Cm?: string;
+  waist_Circumference_Cm_points?: string;
+};
+
+export type InterestScreenParams = {
+  /** The assessment form's route, whose drafts hold the answers (screenDraft.ts). Absent for saved reports. */
+  assessmentKey?: string;
+  totalScore: number;
+  answers: { questionId: number; text: string; points: number }[];
+  reportData: {
+    name?: string;
+    height?: string;
+    age?: string;
+    gender?: string;
+    weight?: string;
+    heightValue: string;
+    weightValue: string;
+    bloodGlucose?: string;
+    bloodPressure?: string;
+    fasting?: boolean;
+    bloodPressureSys: string;
+    bloodPressureDia: string;
+    bloodGlucose_mg: string;
+    bloodGlucose_mmol: string;
+    selectedGlucoseUnit: string;
+    blood_glucose_mmol_points: string;
+    selectedWeightUnit: string;
+    selectedHeightUnit:string;
+    selectedWaistUnit?: string;
+    waist_Circumference_In?: string;
+    waist_Circumference_In_points?: string;
+    waist_Circumference_Cm?: string;
+    waist_Circumference_Cm_points?: string;
+  };
+};
+
 export type DrawerParamList = {
   Main: undefined;
   success: undefined;
@@ -89,70 +155,19 @@ export type DrawerParamList = {
   AboutAppScreen: undefined;
   GroupDetailsScreen: {
     groupName: string;
-    groupId: number;
+    groupId: string;
   };
   PrintScreen: {
     screen: string;
   };
-  QuestionsScreen: {
-    name?: string;
-    height?: string;
-    age?: string;
-    gender?: string;
-    weight?: string;
-    bloodGlucose?: string;
-    bloodPressure?: string;
-    fasting?: boolean;
-    selectedHeightUnit: string;
-    selectedWeightUnit: string;
-    heightValue: string;
-    weightValue: string;
-    bloodPressureSys: string;
-    bloodPressureDia: string;
-    bloodGlucose_mg: string;
-    bloodGlucose_mmol: string;
-    selectedGlucoseUnit: string;
-    blood_glucose_mmol_points: string;
-    selectedWaistUnit?: string;
-    waist_Circumference_In?: string;
-    waist_Circumference_In_points?: string;
-    waist_Circumference_Cm?: string;
-    waist_Circumference_Cm_points?: string;
-
-  };
-  InterestScreen: {
-    totalScore: number;
-    answers: { questionId: number; text: string; points: number }[];
-    reportData: {
-      name?: string;
-      height?: string;
-      age?: string;
-      gender?: string;
-      weight?: string;
-      heightValue: string;
-      weightValue: string;
-      bloodGlucose?: string;
-      bloodPressure?: string;
-      fasting?: boolean;
-      bloodPressureSys: string;
-      bloodPressureDia: string;
-      bloodGlucose_mg: string;
-      bloodGlucose_mmol: string;
-      selectedGlucoseUnit: string;
-      blood_glucose_mmol_points: string;
-      selectedWeightUnit: string;
-      selectedHeightUnit:string;
-      selectedWaistUnit?: string;
-      waist_Circumference_In?: string;
-      waist_Circumference_In_points?: string;
-      waist_Circumference_Cm?: string;
-      waist_Circumference_Cm_points?: string;
-    };
-  };
+  QuestionsScreen: QuestionsScreenParams;
+  InterestScreen: InterestScreenParams;
   FilterScreen: undefined;
   /** Desktop shell only: the account (profile) screen; on mobile it is the Account bottom tab. */
   Account: undefined;
   ReportScreen: {
+    /** The assessment form's route, whose drafts hold the answers (screenDraft.ts). Absent for saved reports. */
+    assessmentKey?: string;
     age: string;
     answers: { questionId: number; text: string; points: number }[];
     reportId?: string;
@@ -227,45 +242,14 @@ export type StackParamList = {
   };
   GroupDetailsScreen: {
     groupName: string;
-    groupId: number;
+    groupId: string;
   };
   FilterScreen: undefined;
-  QuestionsScreen: {
-    name?: string;
-    height?: string;
-    age?: string;
-    gender?: string;
-    weight?: string;
-    bloodGlucose?: string;
-    bloodPressure?: string;
-    fasting?: boolean;
-    selectedHeightUnit: string;
-    selectedWeightUnit: string;
-    heightValue: string;
-    weightValue: string;
-    selectedWaistUnit?: string;
-    waist_Circumference_In?: string;
-    waist_Circumference_In_points?: string;
-    waist_Circumference_Cm?: string;
-    waist_Circumference_Cm_points?: string;
-  };
-  InterestScreen: {
-    totalScore: number;
-    answers: { questionId: number; text: string; points: number }[];
-    reportData: {
-      name: string;
-      height: string;
-      age: string;
-      heightValue: string;
-      weightValue: string;
-      gender: string;
-      weight: string;
-      bloodGlucose: string;
-      bloodPressure: string;
-      fasting: boolean;
-    };
-  };
+  QuestionsScreen: QuestionsScreenParams;
+  InterestScreen: InterestScreenParams;
   ReportScreen: {
+    /** The assessment form's route, whose drafts hold the answers (screenDraft.ts). Absent for saved reports. */
+    assessmentKey?: string;
     age: string;
     answers: { questionId: number; text: string; points: number }[];
     reportId?: string;
@@ -300,7 +284,7 @@ export type StackParamList = {
     };
   };
 };
-const HeaderRight = ({ navigation }) => {
+const HeaderRight = ({ navigation }: { navigation: DrawerNavigationProp<DrawerParamList> }) => {
   const { isSubscribed } = useSubscription();
   // A guest tapping Upgrade is taken through sign-in first (Pro belongs to a HealthAge account).
   const { requireAccount } = usePurchaseGate(navigation);

@@ -21,6 +21,7 @@ import {
 } from "./webStorageLock";
 import * as Crypto from "expo-crypto";
 import { notifyLocalReportMutation } from "./reportSyncCoordinator";
+import type { SyncStatus } from "./types";
 import {
   commitWebLocalMutationUnlocked,
   getWebExpectedVersionUnlocked,
@@ -37,6 +38,9 @@ const GROUPS_KEY = "web_groups";
 const REPORT_GROUPS_KEY = "web_report_groups";
 const SETTINGS_KEY = "web_settings";
 
+/** The kind of a failure without its message: a parse error quotes the text it failed on, which is saved data. */
+const errorKind = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
+
 type StoredReport = {
   id: string;
   user_id: string;
@@ -50,7 +54,7 @@ type StoredReport = {
   server_version?: number;
   updated_at?: string;
   deleted_at?: string | null;
-  sync_status?: string;
+  sync_status?: SyncStatus;
   last_mutation_id?: string | null;
 };
 
@@ -195,7 +199,7 @@ const preserveUnreadableCopy = async (key: string, raw: string): Promise<void> =
       await AsyncStorage.setItem(backupKey, raw);
     }
   } catch (error) {
-    console.warn(`Could not back up the unreadable value of ${key}:`, error);
+    console.warn(`Could not back up the unreadable value of ${key}:`, errorKind(error));
   }
 };
 
@@ -386,7 +390,7 @@ const readReports = async (): Promise<StoredReport[]> => {
       const normalized = normalizeStoredReport(item);
       if (normalized) reports.push(normalized);
     } catch (error) {
-      console.warn("Skipping a stored report that could not be interpreted:", error);
+      console.warn("Skipping a stored report that could not be interpreted:", errorKind(error));
     }
   }
   return reports;

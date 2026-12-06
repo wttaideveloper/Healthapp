@@ -1,4 +1,4 @@
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardTypeOptions, StyleSheet, Text, TextInput, View, ViewStyle } from "react-native";
 import React, { SetStateAction } from "react";
 import Font from "./CustomisedFont";
 import Switch from "./Switch";
@@ -12,11 +12,11 @@ type InputProps = {
   toggleSwitch?: boolean;
   setValue?: React.Dispatch<SetStateAction<string>>;
   setSwitchValue?: React.Dispatch<SetStateAction<string>>;
-  style?: React.CSSProperties;
+  style?: ViewStyle; // React Native style (not the DOM's React.CSSProperties): it styles the input's bordered container
   title1?: string;
   title2?: string;
   switchColor?: [string, string, ...string[]];
-  type?: string;
+  type?: KeyboardTypeOptions; // the TextInput keyboard: default | numeric | phone-pad | ...
 };
 
 const CustomInput: React.FC<InputProps> = ({

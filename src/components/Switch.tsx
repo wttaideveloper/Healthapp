@@ -1,4 +1,4 @@
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TextStyle, TouchableOpacity, View } from "react-native";
 import React from "react";
 import Font from "./CustomisedFont";
 import { LinearGradient } from "expo-linear-gradient";
@@ -6,7 +6,8 @@ import { LinearGradient } from "expo-linear-gradient";
 interface SwitchProps {
   title1?: string;
   title2?: string;
-  style?: React.CSSProperties;
+  // React Native style (not the DOM's React.CSSProperties); TextStyle extends ViewStyle, so it fits the container and the text.
+  style?: TextStyle;
   onPress1?: () => void;
   onPress2?: () => void;
   type?: string;

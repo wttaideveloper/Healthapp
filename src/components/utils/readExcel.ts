@@ -21,7 +21,7 @@ export const copyExcelFileToDocumentDirectory = async () => {
         from: asset.localUri || asset.uri,
         to: destinationUri,
       });
-      console.log("File copied to document directory:", destinationUri);
+      console.log("File copied to document directory.");
     } else {
       console.log("File already exists in document directory.");
     }
@@ -66,9 +66,6 @@ export const calculateHealthAge = (
   habitScore: number
 ): number | null => {
   try {
-    console.log(data, "data check");
-    console.log(age, "age check");
-    console.log(habitScore, "habitScore check");
 
     const ageRow = data.find((row: any) => Number(row[0]) === age);
     if (!ageRow) {
@@ -92,7 +89,6 @@ export const calculateHealthAge = (
     }
 
     const HealthAge = age + healthAgeDelta;
-    console.log(Math.round(HealthAge),"check Health age");
     const roundedHealthAge = Math.round(HealthAge * 10) / 10;
 
     return roundedHealthAge;

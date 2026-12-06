@@ -1,32 +1,90 @@
-export const calculateBMI = (
-  weight: string,
-  weightUnit: string,
-  height: string,
-  heightUnit: string
-) => {
-  if (!weight || !height) return null;
-  console.log(weight, height, "this is weight height for bmi calculating ", weightUnit, heightUnit, "units for bmi");
+/**
+ * Body mass index: weight in kilograms / (height in metres x height in metres).
+ *
+ * Pure functions (no React / React Native), so they are unit tested directly. The weight and height are the decimal values
+ * the person entered ("68.5" kg, "165.5" cm, "154.5" lb); nothing here truncates them. The BMI itself is only rounded by
+ * calculateBMIValues, for display - its category (calculateBMI) is chosen from the unrounded value.
+ *
+ * A height or weight that does not give a real BMI (missing, not a number, zero or negative, an unknown unit, inches above
+ * 11) gives null, never NaN, Infinity or a made-up number.
+ */
 
-  // Convert weight to kg if it's in pounds
-  const weightInKg = weightUnit === "Lb" ? weight * 0.453592 : weight;
+/** Kilograms in a pound: the factor the app has always used. */
+const KG_PER_LB = 0.453592;
+const METRES_PER_INCH = 0.0254;
+const CM_PER_METRE = 100;
 
-  // Convert height to meters
-  let heightInMeters;
-  if (heightUnit === "cm") {
-    heightInMeters = Number(height) / 100; // Ensure height is a number
-  } else {
-    // Handle feet and inches (input like 5.10 means 5 feet 10 inches)
-    const [feetStr, inchesStr] = height.toString().split(".");
-const feet = parseInt(feetStr, 10);
-const inches = inchesStr ? parseInt(inchesStr, 10) : 0;
-heightInMeters = (feet * 12 + inches) * 0.0254;
+/** A positive, finite number from the text the form stores ("68.5", "68,5") or a number, else null. Never rounds or truncates. */
+function positiveDecimal(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : null;
+  if (typeof raw !== "string") return null;
+  const text = raw.trim().replace(",", ".");
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** The weight in kilograms; null when it is not a positive number or the unit is neither "Kg" nor "Lb". */
+function weightInKg(weight: unknown, weightUnit: unknown): number | null {
+  const value = positiveDecimal(weight);
+  if (value === null || typeof weightUnit !== "string") return null;
+  const unit = weightUnit.trim().toLowerCase();
+  if (unit === "lb" || unit === "lbs") return value * KG_PER_LB;
+  if (unit === "kg") return value;
+  return null;
+}
+
+/**
+ * The height in metres; null when it is not a positive height or the unit is neither "cm" nor "ft in".
+ * Feet and inches are stored as "feet.inches" ("5.10" is 5 feet 10 inches, "5.1" is 5 feet 1 inch), inches 0 to 11.
+ */
+function heightInMetres(height: unknown, heightUnit: unknown): number | null {
+  if (typeof heightUnit !== "string") return null;
+  const unit = heightUnit.trim().toLowerCase();
+  if (unit === "cm") {
+    const cm = positiveDecimal(height);
+    return cm === null ? null : cm / CM_PER_METRE;
   }
+  if (unit === "ft in") {
+    if (typeof height !== "string") return null;
+    const match = /^(\d+)(?:\.(\d+))?$/.exec(height.trim());
+    if (!match) return null;
+    const feet = Number(match[1]);
+    const inches = match[2] === undefined ? 0 : Number(match[2]);
+    if (inches > 11) return null;
+    const totalInches = feet * 12 + inches;
+    return totalInches > 0 ? totalInches * METRES_PER_INCH : null;
+  }
+  return null;
+}
 
-  // Calculate BMI
-  const bmi = weightInKg / (heightInMeters * heightInMeters);
+/**
+ * The BMI, unrounded, from weight and height in the units they were entered in; null when it cannot be calculated.
+ * weightUnit: "Kg" | "Lb". heightUnit: "cm" | "ft in".
+ */
+export const bmiFromMeasurements = (
+  weight: number | string | null | undefined,
+  weightUnit: string | null | undefined,
+  height: string | null | undefined,
+  heightUnit: string | null | undefined
+): number | null => {
+  const kilograms = weightInKg(weight, weightUnit);
+  const metres = heightInMetres(height, heightUnit);
+  if (kilograms === null || metres === null) return null;
+  const bmi = kilograms / (metres * metres);
+  return Number.isFinite(bmi) && bmi > 0 ? bmi : null;
+};
+
+export const calculateBMI = (
+  weight: number | string | null | undefined,
+  weightUnit: string | null | undefined,
+  height: string | null | undefined,
+  heightUnit: string | null | undefined
+) => {
+  const bmi = bmiFromMeasurements(weight, weightUnit, height, heightUnit);
 
   // A height or weight that does not give a real BMI has no category to suggest (the person chooses one themselves).
-  if (!Number.isFinite(bmi) || bmi <= 0) return null;
+  if (bmi === null) return null;
 
   return bmiCategory(bmi);
 };
@@ -45,30 +103,16 @@ export const bmiCategory = (bmi: number): { text: string; points: number } => {
   return { text: "severelyOverweight", points: 0 };
 };
 
+/** The BMI rounded to one decimal place, for display (23.7); null when it cannot be calculated. */
 export const calculateBMIValues = (
-  weight: number,
-  weightUnit: string,
-  height: string,
-  heightUnit: string
+  weight: number | string | null | undefined,
+  weightUnit: string | null | undefined,
+  height: string | null | undefined,
+  heightUnit: string | null | undefined
 ): number | null => {
-  if (!weight || !height) return null;
-  console.log(weight, height, "this is weight height for bmi number", weightUnit, heightUnit, "units for bmi");
-  // Convert weight to kg if it's in pounds
-  const weightInKg = weightUnit === "Lb" ? weight * 0.453592 : weight;
-
-  // Convert height to meters
-  let heightInMeters: number;
-  if (heightUnit === "cm") {
-    heightInMeters = Number(height) / 100;
-  } else {
-    // height is a string like "5.10" (5 feet 10 inches)
-    const [feetStr, inchesStr] = height.toString().split(".");
-    const feet = parseInt(feetStr, 10);
-    const inches = inchesStr ? parseInt(inchesStr, 10) : 0;
-    heightInMeters = (feet * 12 + inches) * 0.0254;
-  }
-
-  // Calculate and return BMI rounded to 1 decimal place
-  const bmi = weightInKg / (heightInMeters * heightInMeters);
-  return parseFloat(bmi.toFixed(1));
+  const bmi = bmiFromMeasurements(weight, weightUnit, height, heightUnit);
+  if (bmi === null) return null;
+  const shown = parseFloat(bmi.toFixed(1));
+  // A BMI that rounds to 0.0 is not a BMI to show.
+  return shown > 0 ? shown : null;
 };

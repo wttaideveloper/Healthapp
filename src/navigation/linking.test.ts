@@ -2,7 +2,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getStateFromPath, getPathFromState } from "@react-navigation/core";
-import { APP_BASE_PATH, buildLinkingConfig, isPathUnderBasePath } from "./linking.ts";
+import { APP_BASE_PATH, buildLinkingConfig, isPathUnderBasePath, publicAddress } from "./linking.ts";
+
+test("nothing a screen is given reaches the address, only an outside service's return signals", () => {
+  const linking = buildLinkingConfig("/app");
+  const write = (name: string, params: object) =>
+    linking.getPathFromState!({ routes: [{ name: "InitialScreen", state: { routes: [{ name, params }] } }] } as any, linking.config as any);
+  assert.equal(write("QuestionsScreen", { name: "Zelda Quill", age: "57", weightValue: "68.5" }), "/app/QuestionsScreen");
+  assert.equal(write("ReportScreen", { reportData: { name: "Zelda" }, answers: [] }), "/app/ReportScreen");
+  assert.equal(write("success", { checkout: "success", session_id: "cs_test_1", email: "z@example.com" }), "/app/success?checkout=success&session_id=cs_test_1");
+  assert.equal(write("Purchase", { portal: "return" }), "/app/purchase?portal=return");
+  assert.equal(publicAddress("/app/verify-email?email=z%40example.com"), "/app/verify-email");
+});
+
+test("an incoming link is still read, but its address is not kept on the route to be written back", () => {
+  const linking = buildLinkingConfig("/app");
+  const state = linking.getStateFromPath!("/app/verify-email?email=z%40example.com", linking.config as any) as any;
+  const route = state.routes[0];
+  assert.equal(route.name, "VerifyEmail");
+  assert.deepEqual({ ...route.params }, { email: "z@example.com" });
+  assert.equal(route.path, undefined);
+});
 
 test("isPathUnderBasePath recognizes only paths actually served under /app", () => {
   assert.equal(isPathUnderBasePath("/app"), true);

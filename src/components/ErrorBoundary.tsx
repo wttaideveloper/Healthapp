@@ -1,5 +1,5 @@
 import React from "react";
-import { ScrollView, Text, View } from "react-native";
+import FatalError from "./FatalError";
 
 type Props = {
   children: React.ReactNode;
@@ -30,23 +30,8 @@ export default class ErrorBoundary extends React.Component<Props, State> {
       return this.props.children;
     }
 
-    return (
-      <View style={{ flex: 1, padding: 16 }}>
-        <Text style={{ fontSize: 18, fontWeight: "700", marginBottom: 12 }}>
-          App crashed on startup
-        </Text>
-        <ScrollView>
-          <Text selectable style={{ fontSize: 12, marginBottom: 12 }}>
-            {error.stack ?? error.message}
-          </Text>
-          {errorInfo?.componentStack ? (
-            <Text selectable style={{ fontSize: 12 }}>
-              {errorInfo.componentStack}
-            </Text>
-          ) : null}
-        </ScrollView>
-      </View>
-    );
+    return <FatalError details={`${error.stack ?? error.message}
+${errorInfo?.componentStack ?? ""}`} />;
   }
 }
 

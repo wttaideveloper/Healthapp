@@ -77,7 +77,9 @@ export async function downloadPdfBytes(
     if (!result || typeof result !== "object" || typeof result.ok !== "boolean") {
       throw new ReportPdfError("write-failed", "The app returned an unexpected response.");
     }
-    if (!result.ok) {
+    // `=== false` (not `!result.ok`) so the compiler narrows to the `{ ok: false }` answer: the app is not compiled with strictNullChecks,
+    // and without it a truthiness test does not discriminate a union on a boolean. `ok` is known to be a boolean from the check above.
+    if (result.ok === false) {
       throw reportPdfErrorFromDesktop(result);
     }
     if (result.status === "cancelled") {

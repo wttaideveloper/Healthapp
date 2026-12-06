@@ -1,4 +1,5 @@
 import React from "react";
+import { arrivedByHistory } from "../../navigation/historyTraversal";
 import { isShellSwitchAction } from "../../navigation/shellRoutes";
 
 /**
@@ -16,7 +17,8 @@ import { isShellSwitchAction } from "../../navigation/shellRoutes";
  * - starting something new opens a new route, so it starts empty as before;
  * - a mobile drawer screen reuses one route, so leaving and returning keeps its values, as before.
  *
- * Memory only: nothing is written to device storage and nothing is sent to the backend. Drafts are
+ * Nothing is written to device storage or sent to the backend. On the web only, a copy is kept in the
+ * tab's session storage so that a refresh does not lose it (navigation/sessionRestore.ts). Drafts are
  * discarded when the user really leaves the screen (useDiscardDraftWhenRouteRemoved), when the
  * user abandons the assessment (discardRouteDraftGroup), when a shell switch drops the screen
  * (pruneRouteDrafts), and all of them when the signed-in account ends or changes
@@ -51,6 +53,54 @@ const forgetFromGroups = (routeKey: string) => {
   groups.forEach((keys) => keys.delete(routeKey));
 };
 
+/**
+ * The questions and interests of an assessment belong to the form they were started from, not to the screen instance
+ * showing them: going back to the form and forward again opens new screens on a stack, which must find the same answers.
+ * Such a draft is named after the form's route and lives exactly as long as the form's own draft.
+ */
+const CHILD_MARK = "::";
+export const childDraftKey = (parentKey: string, name: string): string => `${parentKey}${CHILD_MARK}${name}`;
+
+/** The draft key of an assessment screen: shared with its form when the form is known, otherwise its own route. */
+export const assessmentDraftKey = (assessmentKey: unknown, name: string, routeKey: string): string =>
+  typeof assessmentKey === "string" && assessmentKey ? childDraftKey(assessmentKey, name) : routeKey;
+
+const ownerOf = (draftKey: string): string => draftKey.split(CHILD_MARK)[0]!;
+
+/** Removes a route's draft and the drafts belonging to it. True when something was removed. */
+const removeDraftsOf = (routeKey: string): boolean => {
+  let removed = false;
+  Array.from(drafts.keys()).forEach((key) => {
+    if (key === routeKey || ownerOf(key) === routeKey) removed = drafts.delete(key) || removed;
+  });
+  return removed;
+};
+
+export type DraftSnapshot = { drafts: [string, Draft][]; groups: [string, string[]][] };
+
+export const snapshotDrafts = (): DraftSnapshot => ({
+  drafts: Array.from(drafts.entries()),
+  groups: Array.from(groups.entries(), ([group, keys]): [string, string[]] => [group, Array.from(keys)]),
+});
+
+/** Puts a saved snapshot back, before any screen has mounted. */
+export function restoreDrafts(snapshot: DraftSnapshot): void {
+  drafts.clear();
+  groups.clear();
+  snapshot.drafts.forEach(([key, draft]) => drafts.set(key, draft));
+  snapshot.groups.forEach(([group, keys]) => groups.set(group, new Set(keys)));
+  notifyListeners();
+}
+
+/** Called after every change to any draft. */
+export const watchDrafts = (listener: () => void): (() => void) => subscribe(listener);
+
+/** Stores one field of a route's draft. */
+export function writeDraft(routeKey: string, field: string, value: unknown): void {
+  drafts.set(routeKey, { ...drafts.get(routeKey), [field]: value });
+  notifyListeners();
+}
+
 export type DraftUpdate<T> = T | ((previous: T) => T);
 
 /**
@@ -82,8 +132,7 @@ export function useRouteDraft<T>(
       if (Object.is(next, current)) {
         return;
       }
-      drafts.set(routeKey, { ...drafts.get(routeKey), [field]: next });
-      notifyListeners();
+      writeDraft(routeKey, field, next);
     },
     [routeKey, field, read]
   );
@@ -94,7 +143,7 @@ export function useRouteDraft<T>(
 /** Forget one route's draft. */
 export function discardRouteDraft(routeKey: string): void {
   forgetFromGroups(routeKey);
-  if (drafts.delete(routeKey)) {
+  if (removeDraftsOf(routeKey)) {
     notifyListeners();
   }
 }
@@ -112,7 +161,7 @@ export function discardRouteDraftGroup(group: string): void {
   }
   let changed = false;
   keys.forEach((routeKey) => {
-    changed = drafts.delete(routeKey) || changed;
+    changed = removeDraftsOf(routeKey) || changed;
   });
   if (changed) {
     notifyListeners();
@@ -127,7 +176,7 @@ export function discardRouteDraftGroup(group: string): void {
 export function pruneRouteDrafts(liveRouteKeys: ReadonlySet<string>): void {
   let changed = false;
   Array.from(drafts.keys()).forEach((routeKey) => {
-    if (!liveRouteKeys.has(routeKey)) {
+    if (!liveRouteKeys.has(ownerOf(routeKey))) {
       drafts.delete(routeKey);
       forgetFromGroups(routeKey);
       changed = true;
@@ -160,9 +209,10 @@ type RemovableNavigation = {
 /**
  * Discard the screen's draft once the user really leaves it - its route is removed (Back to an
  * earlier screen, browser Back, a navigation reset) - exactly when its useState used to be lost.
- * Two things that are NOT leaving keep the draft: a resize remount (removes nothing) and moving
+ * Three things that are NOT leaving keep the draft: a resize remount (removes nothing), moving
  * the screen into the other shell (a reset marked by markShellSwitch, after which the same route
- * key exists again in the new shell). The draft is dropped on unmount, not in beforeRemove itself,
+ * key exists again in the new shell) and the browser's Back / Forward buttons, after which Forward
+ * brings the same route back. The draft is dropped on unmount, not in beforeRemove itself,
  * so the screen never blanks while it is still visible on its way out.
  *
  * `group` also registers the route in a draft group, so discardRouteDraftGroup can drop the
@@ -186,7 +236,7 @@ export function useDiscardDraftWhenRouteRemoved(
   React.useEffect(() => {
     let leftForGood = false;
     const unsubscribe = navigation.addListener("beforeRemove", (event) => {
-      leftForGood = !isShellSwitchAction(event?.data?.action);
+      leftForGood = !isShellSwitchAction(event?.data?.action) && !arrivedByHistory();
     });
     return () => {
       unsubscribe();

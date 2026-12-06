@@ -14,7 +14,7 @@ import {
   ReportStorageError,
   resolveHistoryScope,
 } from './historyStorage';
-import { HealthReport, Group, HealthMetrics } from './types';
+import { HealthReport, Group, HealthMetrics, SyncStatus } from './types';
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from 'expo-file-system';
@@ -100,6 +100,24 @@ const requireGroupOwnerSupport = async (): Promise<void> => {
 };
 
 type DbHandle = Awaited<ReturnType<typeof waitForDatabase>>;
+
+/** A row of the `reports` table as `SELECT *` returns it (columns from utils/database.ts, snake_case as stored). */
+type ReportRow = {
+  id: string;
+  user_id: string;
+  user_name: string | null;
+  user_email: string | null;
+  title: string;
+  answers: string; // JSON string
+  report_data: string; // JSON string
+  date: string;
+  created_at: string | null;
+  server_version: number;
+  updated_at: string | null;
+  deleted_at: string | null;
+  sync_status: SyncStatus;
+  last_mutation_id: string | null;
+};
 
 const assertGroupOwned = async (db: DbHandle, groupId: string, ownerId: string): Promise<void> => {
   const row = await db.getFirstAsync<{ ok: number }>(
@@ -358,7 +376,7 @@ export const getAllReports = async (
     // console.log("Final SQL Query:", query);
     // console.log("Params:", queryParams);
 
-    const reports = await db.getAllAsync(query, ...queryParams);
+    const reports = await db.getAllAsync<ReportRow>(query, ...queryParams);
 
     // Get group IDs for each report: only groups the current session owns, so a link into someone
     // else's (or an unassigned) group is never exposed. If the owner column is unavailable no group
@@ -367,7 +385,7 @@ export const getAllReports = async (
     const reportsWithGroups = await Promise.all(
       reports.map(async report => {
         const groups = isGroupOwnerColumnReady()
-          ? await db.getAllAsync(
+          ? await db.getAllAsync<{ group_id: string }>(
               `SELECT rg.group_id FROM report_groups rg
                INNER JOIN "groups" g ON g.id = rg.group_id
                WHERE rg.report_id = ? AND ${groupOwnerId.sql}`,
@@ -626,7 +644,7 @@ export const getReportsByGroup = async (
 
     query += ` ORDER BY r.date DESC`;
 
-    const reports = await db.getAllAsync(query, ...queryParams);
+    const reports = await db.getAllAsync<ReportRow>(query, ...queryParams);
     return reports;
   } catch (error) {
     console.error('Error getting reports by group with filters:', error);
@@ -707,7 +725,7 @@ export const getReportCountByGroup = async (groupId: string): Promise<number> =>
     const scope = await resolveHistoryScope();
     await assertGroupOwned(db, groupId, scope.ownerId);
     const owner = ownerSqlClause(scope, 'r.user_id');
-    const result = await db.getFirstAsync(
+    const result = await db.getFirstAsync<{ count: number }>(
       `SELECT COUNT(rg.report_id) as count FROM report_groups rg
        INNER JOIN reports r ON r.id = rg.report_id
        WHERE rg.group_id = ? AND ${owner.sql}`,
@@ -1118,7 +1136,7 @@ export const getTotalReportCount = async () => {
   try {
     const db = await waitForDatabase();
     const owner = ownerSqlClause(await resolveHistoryScope(), 'user_id');
-    const result = await db.getFirstAsync(
+    const result = await db.getFirstAsync<{ count: number }>(
       `SELECT COUNT(*) as count FROM reports WHERE ${owner.sql}`,
       ...owner.params
     );

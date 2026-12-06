@@ -32,7 +32,10 @@ import {
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import { notify } from "../components/utils/notify";
-import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
+import {
+  useDiscardDraftWhenRouteRemoved,
+  useRouteDraft,
+} from "../components/utils/screenDraft";
 type ReportScreenProps = DrawerScreenProps<DrawerParamList, "ReportSettings">;
 const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
@@ -42,9 +45,21 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   // desktop/mobile breakpoint. See screenDraft.ts.
   const draftKey = route.key;
   useDiscardDraftWhenRouteRemoved(navigation, draftKey);
-  const [logoUri, setLogoUriDraft] = useRouteDraft<string | null>(draftKey, "logoUri", null);
-  const [contactDetails, setContactDetailsDraft] = useRouteDraft(draftKey, "contactDetails", "");
-  const [addrDetails, setAddrDetailsDraft] = useRouteDraft(draftKey, "addrDetails", "");
+  const [logoUri, setLogoUriDraft] = useRouteDraft<string | null>(
+    draftKey,
+    "logoUri",
+    null,
+  );
+  const [contactDetails, setContactDetailsDraft] = useRouteDraft(
+    draftKey,
+    "contactDetails",
+    "",
+  );
+  const [addrDetails, setAddrDetailsDraft] = useRouteDraft(
+    draftKey,
+    "addrDetails",
+    "",
+  );
   const [dirty, setDirty] = useRouteDraft(draftKey, "dirty", false);
   const dirtyRef = React.useRef(dirty);
   dirtyRef.current = dirty;
@@ -75,7 +90,6 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
 
     if (!result.canceled) {
       setLogoUri(result.assets[0].uri);
-      console.log("Selected Image URI:", result.assets[0].uri);
     }
   };
 
@@ -193,9 +207,11 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const fetchReportSettings = async () => {
     try {
       // No settings row yet reads as null: show empty fields instead of failing.
-      const currentSettings = (await getSettings()) as
-        | { phoneNumber?: string | null; address?: string | null; image?: string | null }
-        | null;
+      const currentSettings = (await getSettings()) as {
+        phoneNumber?: string | null;
+        address?: string | null;
+        image?: string | null;
+      } | null;
       setContactDetailsDraft(currentSettings?.phoneNumber ?? "");
       setAddrDetailsDraft(currentSettings?.address ?? "");
       setLogoUriDraft(currentSettings?.image || null);
@@ -209,11 +225,13 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       if (!dirtyRef.current) {
         fetchReportSettings();
       }
-    }, [])
+    }, []),
   );
 
   const UpdateTheImage = async () => {
-    await updateImage(logoUri);
+    if (logoUri) {
+      await updateImage(logoUri);
+    }
     // await fetchReportSettings();
   };
   return (
@@ -236,7 +254,8 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                 style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
               ></Font>
               <TouchableOpacity
-                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} onPress={() => goBackOrFallback(navigation, { name: "Main" })}
+                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                onPress={() => goBackOrFallback(navigation, { name: "Main" })}
                 style={{
                   flexDirection: "row",
                   gap: 4,

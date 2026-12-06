@@ -10,6 +10,7 @@ import type {
   MutationResult,
   PendingMutation,
   PullResponse,
+  RelationshipMutation,
   ReportSyncMutation,
 } from "./reportSyncTypes";
 import { validateReportSyncMutation } from "./reportSyncValidation";
@@ -339,8 +340,9 @@ export const getWebRelationshipExpectedVersionUnlocked = async (
   serverVersion: number
 ): Promise<number> => {
   const queue = safeArray(await AsyncStorage.getItem(WEB_QUEUE_KEY)) as PendingMutation[];
+  // The predicate tells the compiler what the checks below already guarantee: every entry kept is a relationship mutation.
   const related = queue.filter(
-    (entry) =>
+    (entry): entry is PendingMutation & { mutation: RelationshipMutation } =>
       entry.accountId === accountId &&
       isRelationshipMutation(entry.mutation) &&
       entry.mutation.reportId === reportId &&

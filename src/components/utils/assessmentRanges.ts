@@ -75,6 +75,45 @@ function wholeNumber(raw: string): number | null {
 }
 
 /* ------------------------------------------------------------------------------------------------------------- */
+/* Height, weight and waist                                                                                       */
+/* ------------------------------------------------------------------------------------------------------------- */
+
+/*
+ * Only values that cannot be a measurement are refused: text that is not a number, and nothing or less than nothing.
+ * No upper or lower plausibility limit is applied, because none has been agreed for these three. A refused value stays in
+ * its box with a message; it is never changed or replaced.
+ */
+
+/** A measurement as it will be recorded: surrounding spaces removed and "," read as the decimal point. */
+export function normalizeMeasurement(raw: string): string {
+  return raw.trim().replace(",", ".");
+}
+
+/** The number typed into a height, weight or waist box (up to two decimals), or null when it is not one. */
+export function parseMeasurement(raw: string): number | null {
+  const text = normalizeMeasurement(raw);
+  return /^(\d{1,4}(\.\d{0,2})?|\.\d{1,2})$/.test(text) ? Number(text) : null;
+}
+
+export function validateMeasurement(raw: string, fieldKey: string): RangeError | null {
+  if (!raw.trim()) return { key: "validation.fieldRequired", fieldKey };
+  const value = parseMeasurement(raw);
+  if (value === null || value <= 0) return { key: "validation.measurementInvalid" };
+  return null;
+}
+
+/** Feet and inches are whole numbers, inches stop at 11 (12 inches are a foot), and together they must be a height. */
+export function validateHeightFtIn(feet: string, inches: string): RangeError | null {
+  if (!feet.trim() || !inches.trim()) return { key: "validation.heightFtInRequired" };
+  const ft = wholeNumber(feet);
+  const inch = wholeNumber(inches);
+  if (ft === null) return { key: "validation.measurementInvalid" };
+  if (inch === null || inch > 11) return { key: "validation.inchesRange" };
+  if (ft * 12 + inch <= 0) return { key: "validation.measurementInvalid" };
+  return null;
+}
+
+/* ------------------------------------------------------------------------------------------------------------- */
 /* Wheel pickers                                                                                                  */
 /* ------------------------------------------------------------------------------------------------------------- */
 

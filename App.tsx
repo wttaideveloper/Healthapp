@@ -1,9 +1,10 @@
 import React, { useEffect } from "react";
 import { NavigationContainer, useNavigationContainerRef } from "@react-navigation/native";
-import AppNavigator from "./src/navigation/AppNavigator";
+import AppNavigator, { type RootStackParamList } from "./src/navigation/AppNavigator";
 import GuestHistoryTransferPrompt from "./src/components/GuestHistoryTransferPrompt";
 import AccountChangeNavigationReset from "./src/components/AccountChangeNavigationReset";
 import { buildLinkingConfig } from "./src/navigation/linking";
+import { startWebSession } from "./src/navigation/webSession";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SubscriptionProvider } from "./src/context/subScriptionContext";
 import { AuthProvider } from "./src/context/authContext";
@@ -15,8 +16,12 @@ import { initDatabase } from "./src/components/utils/database";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Text, View, ActivityIndicator } from "react-native";
 import ErrorBoundary from "./src/components/ErrorBoundary";
+import FatalError from "./src/components/FatalError";
 import WebPreloader from "./src/components/WebPreloader";
 import { useTranslation } from "react-i18next";
+
+// Before anything renders: put back what this browser tab was doing before a refresh (web only).
+const session = Platform.OS === "web" && typeof window !== "undefined" ? startWebSession(window) : null;
 
 const App: React.FC = () => {
   const { t } = useTranslation();
@@ -26,10 +31,11 @@ const App: React.FC = () => {
   const [showWebPreloader, setShowWebPreloader] = React.useState(Platform.OS === "web");
   const bootStartRef = React.useRef<number>(Date.now());
   // Lets AccountChangeNavigationReset reset navigation when the signed-in account ends or changes.
-  const navigationRef = useNavigationContainerRef();
+  // Typed with the root stack's screens, as `linking` is (buildLinkingConfig), so the container's param list is that stack's.
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
 
   const linking = React.useMemo(
-    () => buildLinkingConfig(Platform.OS === "web" && typeof window !== "undefined" ? window.location.pathname : ""),
+    () => buildLinkingConfig(Platform.OS === "web" && typeof window !== "undefined" ? window.location.pathname : "", session?.recall),
     []
   );
 
@@ -151,16 +157,7 @@ const App: React.FC = () => {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
-          {fatalError ? (
-            <View style={{ flex: 1, padding: 16 }}>
-              <Text style={{ fontSize: 18, fontWeight: "700", marginBottom: 12 }}>
-                App crashed on startup (web)
-              </Text>
-              <Text selectable style={{ fontSize: 12 }}>
-                {fatalError}
-              </Text>
-            </View>
-          ) : null}
+          {fatalError ? <FatalError details={fatalError} /> : null}
           <ErrorBoundary>
             {/* App update check: runs in the background and renders no UI itself (UpdateNotice and MandatoryUpdateGate do). */}
             <UpdateCheckProvider>
@@ -171,7 +168,11 @@ const App: React.FC = () => {
                   ref={navigationRef}
                   linking={linking}
                   documentTitle={documentTitle}
-                  onReady={() => setIsNavReady(true)}
+                  onReady={() => {
+                    setIsNavReady(true);
+                    session?.capture(() => navigationRef.getRootState());
+                  }}
+                  onStateChange={() => session?.capture(() => navigationRef.getRootState())}
                 >
                   <AppNavigator />
                   <AccountChangeNavigationReset navigationRef={navigationRef} />

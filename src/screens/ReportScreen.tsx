@@ -25,10 +25,14 @@ import { useAuth } from "../context/authContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTranslation } from "react-i18next";
 import { calculateBMIValues } from "../components/utils/BmiCalculation";
+import { glucoseStatusForReport } from "../components/utils/glucoseStatus";
 import { CommonActions, useFocusEffect } from "@react-navigation/native";
 import { previousRouteName, REPORT_RETURN_ROUTES } from "../components/utils/navigationBack";
 import { confirmDialog, notify } from "../components/utils/notify";
 import { flipIcon, isRTL } from "../components/utils/rtl";
+import AssessmentUnavailable from "../components/AssessmentUnavailable";
+import { canShowReport } from "../components/utils/assessmentData";
+import { genderLabel } from "../components/utils/genderLabel";
 import { buildInterestResumeParams } from "../components/utils/interestResume";
 import { saveReportPdf, shareReportPdf } from "../components/utils/reportPdf";
 import { buildReportDocument, formatReportDate, type ReportPaper } from "../components/utils/reportHtml";
@@ -234,13 +238,22 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const fasting = reportData.fasting || "NA";
   const bloodGlucose = reportData.bloodGlucose || "NA";
   const bloodPressure = reportData.bloodPressure || "NA";
+  // One BMI for the whole report (the box on screen and the PDF), from the decimal weight and height as entered: 68.5 kg is
+  // 68.5, not 68. It is rounded to one decimal only here, for display; "NA" when there is no usable height and weight.
+  const bmiValue = calculateBMIValues(
+    reportData.weightValue,
+    reportData.selectedWeightUnit ?? "Lb",
+    reportData.heightValue,
+    reportData.selectedHeightUnit ?? "ft in"
+  );
+  const bmiText = bmiValue === null ? "NA" : String(bmiValue);
 
   const interestParams = buildInterestResumeParams(reportData, answers);
   const canReturnToInterests = !reportId && interestParams !== null;
   const returnToInterests = React.useCallback(() => {
     if (!interestParams) return;
-    navigation.navigate("InterestScreen", interestParams, { pop: true });
-  }, [interestParams, navigation]);
+    navigation.navigate("InterestScreen", { ...interestParams, assessmentKey: route.params?.assessmentKey }, { pop: true });
+  }, [interestParams, navigation, route.params?.assessmentKey]);
 
   function checkBloodPressureStatus(
     systolic: number,
@@ -254,68 +267,14 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       return "high"; // Elevated or hypertension
     }
   }
-  function checkGlucoseLevel(
-    glucoseValue: number,
-    unit: "mg/dL" | "mmol/L",
-    isFasting: boolean,
-    age?: number
-  ): string {
-    // Convert mmol/L to mg/dL for consistent comparison if needed
-    const valueMgDl = unit === "mmol/L" ? glucoseValue * 18 : glucoseValue;
-
-    if (isFasting) {
-      // Fasting glucose standards (before meals)
-      if (valueMgDl < 70) {
-        return "low";
-      }
-
-      if (age === undefined) {
-        // Default to adult range if age is not provided
-        if (valueMgDl > 130) return "high";
-      } else if (age < 6) {
-        if (valueMgDl > 180) return "high";
-      } else if (age >= 6 && age <= 12) {
-        if (valueMgDl > 180) return "high";
-      } else {
-        // age 13 to adult
-        if (valueMgDl > 130) return "high";
-      }
-
-      return "normal";
-    } else {
-      // Post-meal glucose standards (1-2 hours after eating)
-      if (valueMgDl < 70) {
-        return "low";
-      }
-
-      if (age === undefined || age >= 13) {
-        // Default to adult range if age is not provided or for adults
-        if (valueMgDl >= 180) return "high";
-      } else {
-        // Children under 13 use the same post-meal range as adults
-        if (valueMgDl >= 180) return "high";
-      }
-
-      return "normal";
-    }
-  }
 
   const bloodPressureStatus = reportData.bloodPressureSys && reportData.bloodPressureDia
     ? checkBloodPressureStatus(parseInt(reportData.bloodPressureSys), parseInt(reportData.bloodPressureDia))
     : "normal";
-  const hasGlucoseValue = reportData.selectedGlucoseUnit === "mg/dL"
-    ? Boolean(reportData.bloodGlucose_mg)
-    : Boolean(reportData.bloodGlucose_mmol);
-  const bloodGlucoseStatus = hasGlucoseValue
-    ? checkGlucoseLevel(
-      reportData.selectedGlucoseUnit === "mg/dL"
-        ? parseInt(reportData.bloodGlucose_mg)
-        : parseInt(`${reportData.bloodGlucose_mmol}.${reportData.blood_glucose_mmol_points ?? "0"}`),
-      reportData.selectedGlucoseUnit === "mg/dL" ? "mg/dL" : "mmol/L",
-      Boolean(reportData.fasting),
-      parseInt(reportData.age ?? "")
-    )
-    : "normal";
+  // The glucose reading keeps its decimals (3.9 mmol/L is 70.2 mg/dL, not 3 mmol/L); see utils/glucoseStatus.ts. null means the
+  // report holds no usable reading, which gets no glucose recommendation (it is not treated as normal, low or high).
+  const bloodGlucoseStatus = glucoseStatusForReport(reportData);
+  const glucoseNeedsAttention = bloodGlucoseStatus === "low" || bloodGlucoseStatus === "high";
 
   // Diagnostic: status values only, no health measurements
   // bloodPressureStatus and bloodGlucoseStatus are "low"/"normal"/"high" — not PII
@@ -355,12 +314,12 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   // } else if (bloodGlucoseStatus !=="normal") {
   //   recommendations.push(bloodRelatedRecommendations.find(rec => rec.id === 13));
   // }
-  if (bloodPressureStatus !== "normal" && bloodGlucoseStatus !== "normal") {
+  if (bloodPressureStatus !== "normal" && glucoseNeedsAttention) {
     recommendations.unshift(...bloodRelatedRecommendations);
   } else if (bloodPressureStatus !== "normal") {
     const bpRec = bloodRelatedRecommendations.find((rec) => rec.id === 14);
     if (bpRec) recommendations.unshift(bpRec);
-  } else if (bloodGlucoseStatus !== "normal") {
+  } else if (glucoseNeedsAttention) {
     const glucoseRec = bloodRelatedRecommendations.find((rec) => rec.id === 13);
     if (glucoseRec) recommendations.unshift(glucoseRec);
   }
@@ -417,7 +376,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       },
       person: {
         name: userName,
-        gender: String(userGender ?? "NA"),
+        gender: genderLabel(reportData.gender, t),
         age: String(userAge),
         height: String(userHeight),
         weight: String(userWeight),
@@ -425,14 +384,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       measurements: {
         bloodPressure: String(bloodPressure),
         bloodGlucose: String(bloodGlucose),
-        bmi: String(reportData.weightValue && reportData.heightValue
-          ? calculateBMIValues(
-            parseInt(reportData.weightValue),
-            reportData.selectedWeightUnit ?? "Lb",
-            reportData.heightValue,
-            reportData.selectedHeightUnit ?? "ft in"
-          ) ?? "NA"
-          : "NA"),
+        bmi: bmiText,
       },
       summary: {
         actualAge: String(userAge),
@@ -666,14 +618,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           </View>
           <View style={styles.ageBox}>
             <Font
-              text={`${reportData.weightValue && reportData.heightValue
-                ? calculateBMIValues(
-                  parseInt(reportData.weightValue),
-                  reportData.selectedWeightUnit ?? "Lb",
-                  reportData.heightValue,
-                  reportData.selectedHeightUnit ?? "ft in"
-                ) ?? "NA"
-                : "NA"}`}
+              text={bmiText}
               style={{ fontSize: 20, color: "#194959" }}
             ></Font>
             <Font
@@ -864,7 +809,10 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   );
 };
 
-export default ReportScreen;
+const ReportPage: React.FC<React.ComponentProps<typeof ReportScreen>> = (props) =>
+  canShowReport(props.route.params) ? <ReportScreen {...props} /> : <AssessmentUnavailable navigation={props.navigation} />;
+
+export default ReportPage;
 
 const styles = StyleSheet.create({
   container: {

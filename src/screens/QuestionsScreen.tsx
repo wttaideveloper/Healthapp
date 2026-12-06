@@ -34,10 +34,13 @@ import { waistCircumferenceResumeFields } from "../components/utils/waistCircumf
 import { useResponsiveLayout } from "../components/utils/layout";
 import {
   ASSESSMENT_DRAFT_GROUP,
+  assessmentDraftKey,
   useDiscardDraftWhenRouteRemoved,
   useRouteDraft,
 } from "../components/utils/screenDraft";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import AssessmentUnavailable from "../components/AssessmentUnavailable";
+import { canAskQuestions } from "../components/utils/assessmentData";
 
 type SelectedAnswer = { questionId: number; text: string; points: number };
 const NO_ANSWERS: SelectedAnswer[] = [];
@@ -177,9 +180,12 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
   // Current question and answers live in this route's draft, not component state, so resizing the
   // window across the desktop/mobile breakpoint (which remounts the screen) no longer sends the
   // user back to the first question with every answer cleared. See screenDraft.ts.
-  const [currentIndex, setCurrentIndex] = useRouteDraft(route.key, "currentIndex", 0);
+  // The answers belong to the assessment, not to this screen instance: after going back to the form and forward again
+  // a stack opens a new questions screen, which must show what was already answered.
+  const draftKey = assessmentDraftKey(route.params?.assessmentKey, "questions", route.key);
+  const [currentIndex, setCurrentIndex] = useRouteDraft(draftKey, "currentIndex", 0);
   const [selectedAnswers, setSelectedAnswers] = useRouteDraft<SelectedAnswer[]>(
-    route.key,
+    draftKey,
     "selectedAnswers",
     NO_ANSWERS
   );
@@ -263,6 +269,7 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
       );
       // setTotalScore(totalScore);
       navigation.navigate("InterestScreen", {
+        assessmentKey: route.params?.assessmentKey,
         totalScore: totalScore,
         answers: selectedAnswers,
         reportData: {
@@ -358,8 +365,6 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
     }
   };
 
-  console.log(selectedAnswers, selectedAnswers.length, "selectedAnswers");
-  console.log(currentIndex, "current index");
 
   return (
     <View style={styles.screen}>
@@ -429,7 +434,6 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
         contentContainerStyle={{ paddingBottom: 10 }}
         renderItem={({ item }) => (
           <>
-            {console.log(item, "item")}
             <Button
               onPress={() => {
                 setQuestionsText(item.text);
@@ -490,7 +494,10 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
   );
 };
 
-export default QuestionsScreen;
+const QuestionsPage: React.FC<QuestionsProps> = (props) =>
+  canAskQuestions(props.route.params) ? <QuestionsScreen {...props} /> : <AssessmentUnavailable navigation={props.navigation} />;
+
+export default QuestionsPage;
 
 const styles = StyleSheet.create({
   sourceRow: {

@@ -1,9 +1,17 @@
+/**
+ * Where a stored report, group or link is in the sync with the server. "quarantined": the server permanently refused the
+ * change; it is kept locally for recovery (markMutationBatchQuarantined in reportSyncStorage.ts).
+ */
+export type SyncStatus = "local" | "pending" | "synced" | "conflict" | "quarantined";
+
 export interface HealthReport {
   id: string;
-  userName: string;
+  // Optional: the rows the app actually holds (SQLite and web storage) are snake_case (user_name, report_data below), so
+  // nothing supplies these two camelCase names and nothing reads them from a stored report.
+  userName?: string;
   userEmail?: string;
   title: string;
-  reportData: string;
+  reportData?: string;
   date: string;
   createdAt?: string;
   groupIds?: string[];
@@ -18,7 +26,7 @@ export interface HealthReport {
   server_version?: number;
   updated_at?: string;
   deleted_at?: string | null;
-  sync_status?: "local" | "pending" | "synced" | "conflict";
+  sync_status?: SyncStatus;
   last_mutation_id?: string | null;
 }
 
@@ -32,7 +40,7 @@ export interface Group {
   server_version?: number;
   updated_at?: string;
   deleted_at?: string | null;
-  sync_status?: "local" | "pending" | "synced" | "conflict";
+  sync_status?: SyncStatus;
   last_mutation_id?: string | null;
 }
 

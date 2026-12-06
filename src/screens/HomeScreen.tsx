@@ -143,7 +143,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               <View style={styles.webLimitPillInner}>
                 <Image source={icons.freeLimit} style={styles.webLimitLogo} />
                 <Text style={styles.webLimitText}>
-                  Daily limit {count}/{FREE_DAILY_TASK_LIMIT}
+                  {t("dailyLimit")} {count}/{FREE_DAILY_TASK_LIMIT}
                 </Text>
               </View>
             </View>

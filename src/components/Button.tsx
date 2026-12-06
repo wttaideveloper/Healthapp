@@ -1,11 +1,13 @@
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TextStyle, TouchableOpacity, View } from "react-native";
 import React from "react";
 import Font from "./CustomisedFont";
 import { LinearGradient } from "expo-linear-gradient";
 
 interface ButtonProps {
   title: string;
-  style?: React.CSSProperties;
+  // React Native style (not the DOM's React.CSSProperties). TextStyle because the same object styles the button and, for some
+  // types, its label; TextStyle extends ViewStyle, so it fits both.
+  style?: TextStyle;
   onPress?: () => void;
   type?: string;
   disabled?: boolean;

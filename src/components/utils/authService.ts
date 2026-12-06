@@ -519,7 +519,7 @@ export const authService = {
 
       const parsed = parseAuthenticatedAuthResponse(payload);
       if (!parsed) {
-        console.error("[Auth] Unrecognized login response shape:", payload);
+        console.error("[Auth] Unrecognized login response shape");
         throw new Error("Invalid sign-in response from server");
       }
 
@@ -571,7 +571,7 @@ export const authService = {
       return { status: "authenticated", user: parsed.user, session: parsed.session };
     }
 
-    console.error("[Auth] Unrecognized sign-up response shape:", payload);
+    console.error("[Auth] Unrecognized sign-up response shape");
     throw new Error("Invalid sign-up response from server");
   },
 
@@ -644,7 +644,7 @@ export const authService = {
     const user = buildUserFromBackend(source?.user ?? source ?? payload);
 
     if (!user) {
-      console.error("[Auth] Unrecognized /auth/me response shape:", payload);
+      console.error("[Auth] Unrecognized /auth/me response shape");
       // A 200 that is not a user (a captive portal or proxy page, an empty or changed body). That
       // tells us nothing about whether the session is valid, so it is an inconclusive response and
       // never a reason to end the session.

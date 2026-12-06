@@ -71,7 +71,9 @@ type NavigationProps = StackNavigationProp<StackParamList, "HistoryScreen">;
 // Shared empty selection (never mutated: selections are always replaced).
 const NO_IDS: string[] = [];
 
-const HistoryScreen: React.FC<NavigationProps> = () => {
+// The screen takes no props (it reads navigation and route through hooks); NavigationProps types that navigation object, it is not
+// the component's props.
+const HistoryScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProps>();
   const route = useRoute();
   const { height: windowHeight } = useWindowDimensions();

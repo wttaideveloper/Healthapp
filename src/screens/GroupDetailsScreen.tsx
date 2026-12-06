@@ -19,6 +19,7 @@ import { DrawerScreenProps } from "@react-navigation/drawer";
 import { DrawerParamList, StackParamList } from "../navigation/DrawerNavigator";
 import { StackNavigationProp } from "@react-navigation/stack";
 import {
+  RouteProp,
   useFocusEffect,
   useNavigation,
   useRoute,
@@ -109,12 +110,16 @@ type NavigationProps = StackNavigationProp<
 // Shared empty selection (never mutated: selections are always replaced).
 const NO_IDS: string[] = [];
 
-const GroupDetailsScreen: React.FC<NavigationProps> = () => {
+// A report as getReportsByGroup returns it (the stored row: id, date, the JSON strings report_data and answers, ...).
+type GroupReport = Awaited<ReturnType<typeof getReportsByGroup>>[number];
+
+// The screen takes no props (it reads navigation and route through hooks); NavigationProps types that navigation object, it is not
+// the component's props.
+const GroupDetailsScreen: React.FC = () => {
   const { t } = useTranslation();
-  const route = useRoute();
-  console.log(route.params.groupId, "g ID");
+  const route = useRoute<RouteProp<StackParamList, "GroupDetailsScreen">>();
   const groupId = route.params.groupId;
-  const [reportsArray, setReportsArray] = React.useState([]);
+  const [reportsArray, setReportsArray] = React.useState<GroupReport[]>([]);
   // "loading" until a read finishes; "ready" only for data read for the CURRENT account;
   // "error" when the read failed. A failed read never leaves the previous list on screen.
   // "unavailable": this account may not open this group. "groups-unavailable": groups cannot be
@@ -137,7 +142,6 @@ const GroupDetailsScreen: React.FC<NavigationProps> = () => {
   const [fromDate, setFromDate] = useRouteDraft<Date | null>(draftKey, "fromDate", null);
   const [toDate, setToDate] = useRouteDraft<Date | null>(draftKey, "toDate", null);
 
-  console.log(filterName, filterGender, fromDate, toDate, "FILTERs");
 const [isModalVisible, setModalVisible] = React.useState(false);
     const toggleModal = () => {
     setModalVisible(!isModalVisible);
@@ -157,7 +161,6 @@ const [isModalVisible, setModalVisible] = React.useState(false);
       const res = await getReportsByGroup(groupId, filters);
       // Superseded (a newer read started, or the account changed): these results are not for now.
       if (generation !== readGenerationRef.current || startedFor !== ownerKeyRef.current) return;
-      console.log(res, "check getReportsOfAGroup");
 
       setReportsArray(res);
       setGroupStatus("ready");

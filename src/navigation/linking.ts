@@ -1,5 +1,8 @@
 import type { LinkingOptions } from "@react-navigation/native";
-import { getStateFromPath as getStateFromPathDefault } from "@react-navigation/core";
+import {
+  getPathFromState as getPathFromStateDefault,
+  getStateFromPath as getStateFromPathDefault,
+} from "@react-navigation/core";
 import type { RootStackParamList } from "./AppNavigator";
 
 // Expo's `experiments.baseUrl` (app.json) only controls where the built
@@ -119,8 +122,47 @@ const buildStateFromPathWithRootFix = (
   return state;
 };
 
+/**
+ * The only parameters an address may carry: the signals an outside service puts on a return address, which the screens
+ * there read. Everything else a screen is given - names, measurements, answers, reports - stays in the app and never
+ * reaches the address bar, the browser history, a shared link or a referrer.
+ */
+export const ADDRESS_QUERY_KEYS: readonly string[] = ["checkout", "stripe", "portal", "session_id"];
+
+export const publicAddress = (path: string): string => {
+  const at = path.indexOf("?");
+  if (at < 0) return path;
+  const kept = path
+    .slice(at + 1)
+    .split("&")
+    .filter((part) => ADDRESS_QUERY_KEYS.includes(part.split("=")[0]!));
+  return kept.length ? `${path.slice(0, at)}?${kept.join("&")}` : path.slice(0, at);
+};
+
+/**
+ * Parsing an address also records it on the route, and navigation would write that recorded address back instead of
+ * building one - with everything the incoming link carried. Parameters are still read; a recorded address that holds
+ * more than the app would write itself is dropped.
+ */
+const withoutPrivateRoutePaths = <S extends { routes: any[] } | undefined>(state: S): S =>
+  state === undefined
+    ? state
+    : ({
+        ...state,
+        routes: state.routes.map(({ path, state: nested, ...route }) => ({
+          ...route,
+          ...(typeof path === "string" && publicAddress(path) === path ? { path } : {}),
+          ...(nested ? { state: withoutPrivateRoutePaths(nested) } : {}),
+        })),
+      } as S);
+
+/**
+ * `recall` gives back the state a browser history entry had (navigation/webSession.ts), so that a refresh, and Back or
+ * Forward after one, return the screens with their data rather than only what the address spells out.
+ */
 export const buildLinkingConfig = (
-  pathname: string
+  pathname: string,
+  recall?: (path: string) => object | undefined
 ): LinkingOptions<RootStackParamList> => {
   const anchored = isPathUnderBasePath(pathname);
   const config = {
@@ -163,9 +205,13 @@ export const buildLinkingConfig = (
     },
   };
 
+  const parse = buildStateFromPathWithRootFix(config);
+
   return {
     prefixes: [],
     config,
-    getStateFromPath: buildStateFromPathWithRootFix(config),
+    getStateFromPath: (path, options) =>
+      (recall?.(path) as ReturnType<typeof parse>) ?? withoutPrivateRoutePaths(parse(path, options as any)),
+    getPathFromState: (state, options) => publicAddress(getPathFromStateDefault(state, options as any)),
   };
 };

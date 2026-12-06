@@ -1,0 +1,4 @@
+[
+    { "path": "build-1778427500971.ipa", "rule": "forbidden-type", "reason": "Committed iOS build with tester device IDs. Removal and history purge await owner approval." },
+    { "path": "build-1778574872635.ipa", "rule": "forbidden-type", "reason": "Committed iOS build with tester device IDs. Removal and history purge await owner approval." }
+]

@@ -45,6 +45,7 @@ import { flipIcon, forwardIcon, startEnd, textAlign } from "../components/utils/
 import { useResponsiveLayout } from "../components/utils/layout";
 import {
   ASSESSMENT_DRAFT_GROUP,
+  assessmentDraftKey,
   useDiscardDraftWhenRouteRemoved,
   useRouteDraft,
 } from "../components/utils/screenDraft";
@@ -57,6 +58,8 @@ const createEmptyContactValues = () => ({
   Zip: "",
   Address: "",
 });
+import AssessmentUnavailable from "../components/AssessmentUnavailable";
+import { canAskInterests } from "../components/utils/assessmentData";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type ValidationError } from "../components/utils/localizedValidation";
 import {
@@ -145,11 +148,12 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   // Step, chosen interests and entered details live in this route's draft, not component state,
   // so resizing the window across the desktop/mobile breakpoint (which remounts the screen) no
   // longer clears them. See screenDraft.ts.
-  const [otherText, setOtherText] = useRouteDraft(route.key, "otherText", "");
+  const draftKey = assessmentDraftKey(route.params?.assessmentKey, "interests", route.key);
+  const [otherText, setOtherText] = useRouteDraft(draftKey, "otherText", "");
   const [interestError, setInterestError] = React.useState<ValidationError | null>(null);
 
   const [interestList, setInterestList] = useRouteDraft<SelectedInterest[]>(
-    route.key,
+    draftKey,
     "interestList",
     NO_INTERESTS
   ); // Store selected interest IDs
@@ -166,8 +170,8 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   };
 
   const [questionsText, setQuestionsText] = React.useState("");
-  const [step, setStep] = useRouteDraft(route.key, "step", 1);
-  const [value, setValue] = useRouteDraft(route.key, "value", createEmptyContactValues);
+  const [step, setStep] = useRouteDraft(draftKey, "step", 1);
+  const [value, setValue] = useRouteDraft(draftKey, "value", createEmptyContactValues);
   const [formError, setFormError] = React.useState<ValidationError | null>(null);
 
   React.useEffect(() => {
@@ -204,10 +208,7 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
     ? route.params.answers.reduce((sum, answer) => sum + (answer.points || 0), 0)
     : 0; // Default to 0 if answers is undefined or not an array
   const reportName = resolveInterestReportName(value.Name, route?.params?.reportData?.name);
-  console.log(totalScore, "total Score");
 
-  console.log(route?.params?.reportData.height,"height");
-  console.log(route?.params?.reportData.weight,"weight");
   
   // Persists the report and tells the user when that fails. Returns whether it was saved. It is
   // awaited before leaving this screen, so History can show the new report straight away and a
@@ -246,7 +247,6 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
           weightValue:route.params.reportData.weightValue,
         }
       );
-      console.log("Report added with ID:", reportId);
       return true;
     } catch (error) {
       console.error("Error saving report:", error);
@@ -315,8 +315,6 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
         parseInt(reportAge, 10),
         12
       );
-      console.log(calculatedHealthAge, "health age");
-      console.log(calculatePotentialAge, "potential age");
       // Persist BEFORE navigating away (not fire-and-forget), so History has the report.
       await saveReport(calculatedHealthAge,calculatePotentialAge);
       setHealthAge(calculatedHealthAge);
@@ -324,6 +322,7 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
       // Keep this route's in-progress Interests state while the report is open. The report's
       // explicit return action brings the user back here; route removal clears the draft.
       navigation.navigate("ReportScreen", {
+        assessmentKey: route.params?.assessmentKey,
         age: reportAge,
         answers: route.params?.answers,
         reportData: {
@@ -389,6 +388,7 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
         }
 
         navigation.navigate("QuestionsScreen", {
+          assessmentKey: route?.params?.assessmentKey,
           name: route?.params?.reportData?.name,
           height: route?.params?.reportData?.height,
           age: route?.params?.reportData?.age,
@@ -416,7 +416,7 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
           // NEW questions screen on a stack (desktop shell), which restarted at question 1 with
           // every answer gone. The mobile drawer ignores pop and reuses its one questions route.
         } as any, { pop: true });
-      }, [navigation, route?.params?.reportData, step, setStep]);
+      }, [navigation, route?.params?.reportData, route?.params?.assessmentKey, step, setStep]);
     
       React.useEffect(() => {
         const backAction = () => {
@@ -435,7 +435,6 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
     goBackToPreviousScreen();
   };
 
-  console.log(interestList, "interestList");
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -598,7 +597,10 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   );
 };
 
-export default InterestScreen;
+const InterestPage: React.FC<InterestScreenProps> = (props) =>
+  canAskInterests(props.route.params) ? <InterestScreen {...props} /> : <AssessmentUnavailable navigation={props.navigation} />;
+
+export default InterestPage;
 
 const styles = StyleSheet.create({
   screen: {

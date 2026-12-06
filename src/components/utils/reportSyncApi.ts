@@ -7,6 +7,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isCursor = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,19}$/.test(value);
 
+/** A whole number of at least 1 (a version). A type guard: `Number.isInteger` alone does not tell the compiler it is a number. */
+const isVersion = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1;
+
 export const pushReportMutations = async (
   accessToken: string,
   mutations: ReportSyncMutation[]
@@ -30,7 +33,7 @@ export const pushReportMutations = async (
       typeof result.mutationId !== "string" ||
       !expected ||
       seenIds.has(result.mutationId) ||
-      !Number.isInteger(result.version) || result.version < 1 ||
+      !isVersion(result.version) ||
       result.type !== expected.type ||
       typeof result.entityId !== "string" ||
       typeof result.deleted !== "boolean" ||
@@ -67,7 +70,7 @@ export const pullReportChanges = async (
       !isObject(change) ||
       !["report", "group", "relationship"].includes(String(change.kind)) ||
       !isObject(change.data) ||
-      !Number.isInteger(change.data.version) || change.data.version < 1 ||
+      !isVersion(change.data.version) ||
       !isCursor(change.data.changeSequence)
     ) {
       throw new ApiError("The report sync service returned an unexpected response.", { isInvalidResponse: true });

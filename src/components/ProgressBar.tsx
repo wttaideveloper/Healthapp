@@ -4,7 +4,8 @@ import Font from "./CustomisedFont";
 import { LinearGradient } from "expo-linear-gradient";
 
 type ProgressBarProps = {
-  progress: string;
+  /** A percentage such as "40%": it is both shown as text and used as the width of the filled part. */
+  progress: `${number}%`;
 };
 
 const ProgressBar: React.FC<ProgressBarProps> = ({ progress }) => {
