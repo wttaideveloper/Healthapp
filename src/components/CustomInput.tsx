@@ -2,6 +2,7 @@ import { KeyboardTypeOptions, StyleSheet, Text, TextInput, View, ViewStyle } fro
 import React, { SetStateAction } from "react";
 import Font from "./CustomisedFont";
 import Switch from "./Switch";
+import { digitsOnly } from "./utils/validation";
 
 type InputProps = {
   title?: string;
@@ -34,6 +35,11 @@ const CustomInput: React.FC<InputProps> = ({
   switchValue,
   type = "default"
 }) => {
+  const digitsOnlyField = type === "phone-pad" || type === "number-pad";
+  const handleChange = (text: string) => {
+    onChangeText?.(digitsOnlyField ? digitsOnly(text) : text);
+  };
+
   return (
     <View
       style={{ flexDirection: "row", justifyContent: "center", width: "100%" }}
@@ -67,9 +73,9 @@ const CustomInput: React.FC<InputProps> = ({
             value={value}
             placeholder={placeHolder}
             placeholderTextColor={"#b2b2b2"}
-            keyboardType={type} // default | numeric | phone-pad
-            // keyboardType="phone-pad" // default | numeric
-            onChangeText={onChangeText} // Now correctly typed
+            keyboardType={type}
+            inputMode={digitsOnlyField ? "numeric" : undefined}
+            onChangeText={handleChange}
             style={[{ padding: 10 }]}
           />
         </View>

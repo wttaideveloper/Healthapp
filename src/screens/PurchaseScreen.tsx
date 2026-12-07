@@ -954,6 +954,10 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     marginTop: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    minWidth: 180,
+    alignSelf: "center",
   },
   actionButtonSecondary: {
     marginTop: 6,

@@ -14,6 +14,7 @@ import * as ImagePicker from "expo-image-picker";
 import { getSettings, saveSettings } from "../components/utils/reportService";
 import { useTranslation } from "react-i18next";
 import { notify } from "../components/utils/notify";
+import { digitsOnly } from "../components/utils/validation";
 import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
 
 type SettingsShape = {
@@ -188,9 +189,11 @@ const ReportSettingsWeb: React.FC = () => {
           <Text style={styles.sectionTitle}>{t("Is_Phone")}</Text>
           <TextInput
             value={phoneNumber}
-            onChangeText={setPhoneNumber}
+            onChangeText={(val) => setPhoneNumber(digitsOnly(val))}
             placeholder={t("enterPhone")}
             placeholderTextColor="#8b909b"
+            keyboardType="phone-pad"
+            inputMode="numeric"
             style={styles.input}
           />
         </View>

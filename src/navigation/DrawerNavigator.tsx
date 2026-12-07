@@ -863,7 +863,11 @@ const WebNavigator: React.FC<{ restoreState?: ShellState | null }> = ({ restoreS
         <WebStack.Screen name="HistoryScreen" component={WebHistoryScreen} />
         <WebStack.Screen name="AboutAppScreen" component={WebAboutAppScreen} />
         <WebStack.Screen name="ReportSettings" component={WebReportSettingsScreen} />
-        <WebStack.Screen name="PrintScreen" component={WebPrintScreen} />
+        <WebStack.Screen
+          name="PrintScreen"
+          component={WebPrintScreen}
+          initialParams={{ screen: "Questionnaire" }}
+        />
         <WebStack.Screen name="healthAgeTest" component={WebHealthAgeTestScreen} />
         <WebStack.Screen name="QuestionsScreen" component={WebQuestionsScreen} />
         <WebStack.Screen name="InterestScreen" component={WebInterestScreen} />

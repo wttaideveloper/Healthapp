@@ -71,6 +71,13 @@ type NavigationProps = StackNavigationProp<StackParamList, "HistoryScreen">;
 // Shared empty selection (never mutated: selections are always replaced).
 const NO_IDS: string[] = [];
 
+const localDateKey = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
 // The screen takes no props (it reads navigation and route through hooks); NavigationProps types that navigation object, it is not
 // the component's props.
 const HistoryScreen: React.FC = () => {
@@ -135,8 +142,8 @@ const HistoryScreen: React.FC = () => {
 
   let filters = {
     name: filterName,
-    fromDate: fromDate ? fromDate.toISOString().split("T")[0] : undefined,
-    toDate: toDate ? toDate.toISOString().split("T")[0] : undefined,
+    fromDate: fromDate ? localDateKey(fromDate) : undefined,
+    toDate: toDate ? localDateKey(toDate) : undefined,
     gender: filterGender,
   };
 
@@ -238,7 +245,6 @@ const HistoryScreen: React.FC = () => {
       GetAllGroupsAvailable();
     }
   };
-  const [searchText, setSearchText] = useRouteDraft(draftKey, "searchText", "");
   const [tab, setTab] = useRouteDraft(draftKey, "tab", "List");
   const [isSelectAll, setIsSelectAll] = useRouteDraft(draftKey, "isSelectAll", false);
   const [isSelectAllGroup, setIsSelectAllGroup] = useRouteDraft(draftKey, "isSelectAllGroup", false);
@@ -782,39 +788,6 @@ const HistoryScreen: React.FC = () => {
             marginVertical: 20,
           }}
         >
-          {/* <View
-            style={{
-              width: "60%",
-              borderWidth: 1,
-              borderColor: "#dfe9f0",
-              backgroundColor: "#f4f6f9",
-              borderRadius: 99999,
-              flexDirection: "row",
-              alignItems: "center",
-              padding: 5,
-            }}
-          >
-            <LinearGradient
-              colors={["#1195CD", "#2B5EA2"]}
-              style={{
-                padding: 10,
-                borderRadius: 99999,
-                backgroundColor: "#1195CD",
-              }}
-            >
-              <Image
-                source={icons.search}
-                style={{ width: 14, height: 14 }}
-              ></Image>
-            </LinearGradient>
-            <TextInput
-              value={searchText}
-              placeholder={t("Hs_Search")}
-              placeholderTextColor={"#b2b2b2"}
-              onChangeText={(val) => setSearchText(val)}
-              style={{ padding: 10 }}
-            />
-          </View> */}
           <TouchableOpacity
             onPress={() => setFilterModalVisible(true)}
             style={{
