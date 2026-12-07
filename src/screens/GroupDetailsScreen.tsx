@@ -35,6 +35,13 @@ import { isReportStorageError } from "../components/utils/historyStorage";
 import { notify } from "../components/utils/notify";
 import { useAuth } from "../context/authContext";
 
+const localDateKey = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
 const dummyArray = [
   {
     name: "John David",
@@ -148,8 +155,8 @@ const [isModalVisible, setModalVisible] = React.useState(false);
   };
   let filters = {
     name: filterName,
-    fromDate: fromDate ? fromDate.toISOString().split("T")[0] : undefined,
-    toDate: toDate ? toDate.toISOString().split("T")[0] : undefined,
+    fromDate: fromDate ? localDateKey(fromDate) : undefined,
+    toDate: toDate ? localDateKey(toDate) : undefined,
     gender: filterGender,
   };
 

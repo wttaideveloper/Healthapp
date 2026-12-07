@@ -99,10 +99,6 @@ const isValidEmail = (email: string): boolean => {
 };
 
 const normalizeAuthErrorMessage = (error: unknown): string => {
-  if (error instanceof ApiError) {
-    return error.message;
-  }
-
   const raw = error instanceof Error ? error.message : String(error ?? "");
   const normalized = raw.trim();
   const lower = normalized.toLowerCase();
@@ -113,6 +109,13 @@ const normalizeAuthErrorMessage = (error: unknown): string => {
     lower.includes("email must be")
   ) {
     return "Please enter a valid email address.";
+  }
+
+  if (
+    lower.includes("body/password") ||
+    (lower.includes("password") && (lower.includes("too small") || lower.includes(">=8")))
+  ) {
+    return "Password must be at least 8 characters.";
   }
 
   if (lower.includes("password") && lower.includes("required")) {
@@ -553,10 +556,15 @@ export const authService = {
       throw new Error("Password must be at least 8 characters.");
     }
 
-    const payload = await apiRequest<unknown>("/auth/register", {
-      method: "POST",
-      body: JSON.stringify({ name: normalizedName, email, password: input.password }),
-    });
+    let payload: unknown;
+    try {
+      payload = await apiRequest<unknown>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ name: normalizedName, email, password: input.password }),
+      });
+    } catch (error) {
+      throw new Error(normalizeAuthErrorMessage(error));
+    }
 
     const verificationEmail = parseNeedsVerificationEmail(payload);
     if (verificationEmail) {

@@ -574,7 +574,14 @@ const styles = StyleSheet.create({
     createAccountButton: { alignSelf: "center", paddingVertical: 10, paddingHorizontal: 8, marginTop: 8 },
     createAccountLink: { color: "#3B82F6", fontSize: 14, fontWeight: "600", textAlign: "center", textDecorationLine: "underline" },
 
-    manageBtn: { marginTop: 20 },
+    manageBtn: {
+        marginTop: 20,
+        marginBottom: 8,
+        paddingVertical: 12,
+        paddingHorizontal: 24,
+        minWidth: 180,
+        alignSelf: "center",
+    },
     activeContainer: { marginTop: 20, alignItems: "center" },
     activeText: { color: "#10B981", fontWeight: "700", fontSize: 14 },
     statusText: { color: "#64748B", fontSize: 12, marginTop: 8, textAlign: "center" },

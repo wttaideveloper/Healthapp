@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import { flipIcon, textAlign } from "../components/utils/rtl";
 import { type ValidationError } from "../components/utils/localizedValidation";
 import { useResponsiveLayout } from "../components/utils/layout";
+import { authFieldFocusedStyle, authInnerInputStyle } from "../components/authFieldStyles";
 
 type SignUpScreenProps = {
   navigation: StackNavigationProp<RootStackParamList, "SignUp">;
@@ -44,6 +45,9 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
   const [fieldErrors, setFieldErrors] = useState<SignUpFieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const [emailFocused, setEmailFocused] = useState(false);
+  const [nameFocused, setNameFocused] = useState(false);
   const isNativeMobile = Platform.OS !== "web";
 
   const backToSignIn = () => {
@@ -85,8 +89,8 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
 
     if (!password) {
       nextErrors.password = { key: "validation.passwordRequired" };
-    } else if (password.length < 6) {
-      nextErrors.password = { key: "validation.passwordMinLength", values: { min: 6 } };
+    } else if (password.length < 8) {
+      nextErrors.password = { key: "validation.passwordMinLength", values: { min: 8 } };
     }
 
     if (nextErrors.name || nextErrors.email || nextErrors.password) {
@@ -119,8 +123,14 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
 
       <Text style={styles.label}>{t("Is_Name")}</Text>
       <TextInput
-        style={[styles.input, fieldErrors.name ? styles.inputError : null]}
+        style={[
+          styles.input,
+          nameFocused && !fieldErrors.name ? styles.inputFocused : null,
+          fieldErrors.name ? styles.inputError : null,
+        ]}
         value={name}
+        onFocus={() => setNameFocused(true)}
+        onBlur={() => setNameFocused(false)}
         onChangeText={(value) => {
           setName(value);
           clearFieldError("name");
@@ -133,8 +143,14 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
 
       <Text style={styles.label}>{t("Is_Email")}</Text>
       <TextInput
-        style={[styles.input, fieldErrors.email ? styles.inputError : null]}
+        style={[
+          styles.input,
+          emailFocused && !fieldErrors.email ? styles.inputFocused : null,
+          fieldErrors.email ? styles.inputError : null,
+        ]}
         value={email}
+        onFocus={() => setEmailFocused(true)}
+        onBlur={() => setEmailFocused(false)}
         onChangeText={(value) => {
           setEmail(value);
           clearFieldError("email");
@@ -148,10 +164,18 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
       {fieldErrors.email ? <Text style={[styles.error, textAlign()]}>{t(fieldErrors.email.key, fieldErrors.email.values)}</Text> : null}
 
       <Text style={styles.label}>{t("password")}</Text>
-      <View style={[styles.passwordRow, fieldErrors.password ? styles.inputError : null]}>
+      <View
+        style={[
+          styles.passwordRow,
+          passwordFocused && !fieldErrors.password ? styles.inputFocused : null,
+          fieldErrors.password ? styles.inputError : null,
+        ]}
+      >
         <TextInput
           style={styles.passwordInput}
           value={password}
+          onFocus={() => setPasswordFocused(true)}
+          onBlur={() => setPasswordFocused(false)}
           onChangeText={(value) => {
             setPassword(value);
             clearFieldError("password");
@@ -163,7 +187,7 @@ const SignUpScreen: React.FC<SignUpScreenProps> = ({ navigation }) => {
           onSubmitEditing={() => {
             if (!isLoading) void onSignUp();
           }}
-          placeholder={t("atLeast6Chars")}
+          placeholder={t("atLeast8Chars")}
           placeholderTextColor="#8b909b"
         />
         <TouchableOpacity
@@ -435,9 +459,13 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     color: "#111827",
     backgroundColor: "#F9FBFD",
+    ...authInnerInputStyle,
   },
   inputError: {
     borderColor: "#DC2626",
+  },
+  inputFocused: {
+    ...authFieldFocusedStyle,
   },
   passwordRow: {
     borderWidth: 1,
@@ -452,6 +480,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: "#111827",
     paddingVertical: 12,
+    ...authInnerInputStyle,
   },
   passwordToggle: {
     paddingVertical: 8,

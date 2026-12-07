@@ -104,3 +104,10 @@ export class EmptyGroupExportError extends Error {
     this.name = "EmptyGroupExportError";
   }
 }
+
+/** Result of a group CSV export. `confirmed` means the desktop app already showed its own dialog. */
+export type CsvExportOutcome = {
+  status: "saved" | "cancelled" | "browser-download";
+  location: string;
+  confirmed?: boolean;
+};

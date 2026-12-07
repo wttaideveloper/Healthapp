@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import { flipIcon, textAlign } from "../components/utils/rtl";
 import { type ValidationError } from "../components/utils/localizedValidation";
 import { useResponsiveLayout } from "../components/utils/layout";
+import { authFieldFocusedStyle, authInnerInputStyle } from "../components/authFieldStyles";
 
 type SignInScreenProps = {
   navigation: StackNavigationProp<RootStackParamList, "SignIn">;
@@ -42,6 +43,8 @@ const SignInScreen: React.FC<SignInScreenProps> = ({ navigation }) => {
   const [fieldErrors, setFieldErrors] = useState<SignInFieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const [emailFocused, setEmailFocused] = useState(false);
   const isNativeMobile = Platform.OS !== "web";
   const backToApp = () => {
     navigation.replace("InitialScreen");
@@ -72,6 +75,8 @@ const SignInScreen: React.FC<SignInScreenProps> = ({ navigation }) => {
 
     if (!password) {
       nextErrors.password = { key: "validation.passwordRequired" };
+    } else if (password.length < 8) {
+      nextErrors.password = { key: "validation.passwordMinLength", values: { min: 8 } };
     }
 
     if (nextErrors.email || nextErrors.password) {
@@ -104,8 +109,14 @@ const SignInScreen: React.FC<SignInScreenProps> = ({ navigation }) => {
 
       <Text style={styles.label}>{t("Is_Email")}</Text>
       <TextInput
-        style={[styles.input, fieldErrors.email ? styles.inputError : null]}
+        style={[
+          styles.input,
+          emailFocused && !fieldErrors.email ? styles.inputFocused : null,
+          fieldErrors.email ? styles.inputError : null,
+        ]}
         value={email}
+        onFocus={() => setEmailFocused(true)}
+        onBlur={() => setEmailFocused(false)}
         onChangeText={(value) => {
           setEmail(value);
           clearFieldError("email");
@@ -119,10 +130,18 @@ const SignInScreen: React.FC<SignInScreenProps> = ({ navigation }) => {
       {fieldErrors.email ? <Text style={[styles.error, textAlign()]}>{t(fieldErrors.email.key, fieldErrors.email.values)}</Text> : null}
 
       <Text style={styles.label}>{t("password")}</Text>
-      <View style={[styles.passwordRow, fieldErrors.password ? styles.inputError : null]}>
+      <View
+        style={[
+          styles.passwordRow,
+          passwordFocused && !fieldErrors.password ? styles.inputFocused : null,
+          fieldErrors.password ? styles.inputError : null,
+        ]}
+      >
         <TextInput
           style={styles.passwordInput}
           value={password}
+          onFocus={() => setPasswordFocused(true)}
+          onBlur={() => setPasswordFocused(false)}
           onChangeText={(value) => {
             setPassword(value);
             clearFieldError("password");
@@ -412,9 +431,13 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     color: "#111827",
     backgroundColor: "#F9FBFD",
+    ...authInnerInputStyle,
   },
   inputError: {
     borderColor: "#DC2626",
+  },
+  inputFocused: {
+    ...authFieldFocusedStyle,
   },
   passwordRow: {
     borderWidth: 1,
@@ -429,6 +452,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: "#111827",
     paddingVertical: 12,
+    ...authInnerInputStyle,
   },
   passwordToggle: {
     paddingVertical: 8,

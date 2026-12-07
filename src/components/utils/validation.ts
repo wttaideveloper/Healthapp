@@ -7,3 +7,6 @@ export const isValidName = (name: string): boolean => {
   const normalized = name.trim().replace(/\s+/g, " ");
   return NAME_REGEX.test(normalized);
 };
+
+/** Phone (and similar) fields: keep digits only, drop letters, spaces and punctuation. */
+export const digitsOnly = (value: string): string => value.replace(/\D/g, "");

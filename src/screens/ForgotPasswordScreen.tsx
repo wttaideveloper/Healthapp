@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import { flipIcon, textAlign } from "../components/utils/rtl";
 import { type DisplayError, isValidationError } from "../components/utils/localizedValidation";
 import { useResponsiveLayout } from "../components/utils/layout";
+import { authFieldFocusedStyle, authInnerInputStyle } from "../components/authFieldStyles";
 
 type ForgotPasswordScreenProps = {
   navigation: StackNavigationProp<RootStackParamList, "ForgotPassword">;
@@ -37,6 +38,8 @@ const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({ navigation 
   const [isLoading, setIsLoading] = useState(false);
   const [otpRequested, setOtpRequested] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const [emailFocused, setEmailFocused] = useState(false);
   const [error, setError] = useState<DisplayError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const isNativeMobile = Platform.OS !== "web";
@@ -116,8 +119,10 @@ const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({ navigation 
 
       <Text style={styles.label}>{t("Is_Email")}</Text>
       <TextInput
-        style={styles.input}
+        style={[styles.input, emailFocused ? styles.inputFocused : null]}
         value={email}
+        onFocus={() => setEmailFocused(true)}
+        onBlur={() => setEmailFocused(false)}
         onChangeText={(value) => {
           setEmail(value);
           if (error) setError(null);
@@ -161,10 +166,12 @@ const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({ navigation 
           />
 
           <Text style={styles.label}>{t("newPassword")}</Text>
-          <View style={styles.passwordRow}>
+          <View style={[styles.passwordRow, passwordFocused ? styles.inputFocused : null]}>
             <TextInput
               style={styles.passwordInput}
               value={newPassword}
+              onFocus={() => setPasswordFocused(true)}
+              onBlur={() => setPasswordFocused(false)}
               onChangeText={(value) => {
                 setNewPassword(value);
                 if (error) setError(null);
@@ -453,6 +460,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     color: "#111827",
     backgroundColor: "#F9FBFD",
+    ...authInnerInputStyle,
+  },
+  inputFocused: {
+    ...authFieldFocusedStyle,
   },
   passwordRow: {
     borderWidth: 1,
@@ -467,6 +478,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: "#111827",
     paddingVertical: 12,
+    ...authInnerInputStyle,
   },
   passwordToggle: {
     paddingVertical: 8,

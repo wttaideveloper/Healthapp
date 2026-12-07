@@ -104,7 +104,10 @@
       "electron/node_modules/**/*",
       "assets/healthAge_Icon.png",
       "package.json",
-      "!node_modules/**/*"
+      "!node_modules/**/*",
+      "node_modules/pdf-lib/**/*",
+      "node_modules/@pdf-lib/**/*",
+      "node_modules/pako/**/*"
     ],
     "npmRebuild": false,
     "nodeGypRebuild": false,

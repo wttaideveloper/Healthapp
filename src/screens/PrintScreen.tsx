@@ -17,6 +17,7 @@ import Modal from "react-native-modal";
 import { useTranslation } from "react-i18next";
 import * as Sharing from "expo-sharing";
 import { forwardIcon } from "../components/utils/rtl";
+import { previewAspectRatioFromAsset } from "../components/utils/previewAspectRatio";
 
 type PrintScreenProps = DrawerScreenProps<DrawerParamList, "PrintScreen">;
 type PaperSize = "A4_SIZE" | "US_LETTER";
@@ -268,7 +269,7 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const [downloadModal, setDownloadModal] = React.useState(false);
 
-  const docType: DocType = route.params.screen === "Report" ? "Report" : "Questionnaire";
+  const docType: DocType = route.params?.screen === "Report" ? "Report" : "Questionnaire";
   const language = normalizeLanguage(i18n?.language);
 
   // The PDF actually served. It is the selected language whenever a PDF exists for it; if not
@@ -279,11 +280,7 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 
   const previews = docType === "Report" ? reportPreviewA4 : questionnairePreviewA4;
   const previewAsset = previews[templateLanguage] ?? previews.en;
-  // The page's real proportions. The preview is as large as the page allows (up to a readable cap) instead of a small
-  // page floating in a fixed-height box with empty space on both sides.
-  const previewSize = Image.resolveAssetSource(previewAsset);
-  const previewAspectRatio =
-    previewSize?.width && previewSize?.height ? previewSize.width / previewSize.height : 1 / 1.414;
+  const previewAspectRatio = previewAspectRatioFromAsset(previewAsset);
 
   const fetchReportSettings = async () => {
     const currentSettings = (await getSettings()) as SettingsRecord | null;

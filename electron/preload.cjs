@@ -10,6 +10,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 const REPORT_PDF_SAVE_CHANNEL = "healthage:report-pdf:save";
 const REPORT_PDF_SHARE_CHANNEL = "healthage:report-pdf:share";
 const PDF_DOWNLOAD_SAVE_CHANNEL = "healthage:pdf-download:save";
+const CSV_DOWNLOAD_SAVE_CHANNEL = "healthage:csv-download:save";
 const HISTORY_RECOVERY_SUMMARY_CHANNEL = "healthage:history-recovery:summary";
 const HISTORY_RECOVERY_STATUS_CHANNEL = "healthage:history-recovery:status";
 const HISTORY_RECOVERY_SCAN_CHANNEL = "healthage:history-recovery:scan";
@@ -62,6 +63,9 @@ contextBridge.exposeInMainWorld("healthAgeDesktop", {
   },
   pdfDownload: {
     save: (input) => ipcRenderer.invoke(PDF_DOWNLOAD_SAVE_CHANNEL, toDownloadPayload(input)),
+  },
+  csvDownload: {
+    save: (input) => ipcRenderer.invoke(CSV_DOWNLOAD_SAVE_CHANNEL, toDownloadPayload(input)),
   },
   // Installed version, OS, CPU architecture and distribution channel, for the app update check
   // (see electron/appInfo.cjs). Read-only and takes no arguments.

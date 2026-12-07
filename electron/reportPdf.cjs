@@ -24,9 +24,11 @@ const SHARE_CHANNEL = "healthage:report-pdf:share";
 // Saves a ready-made PDF (the bundled questionnaire / blank report templates) through the
 // same Save dialog, validation and confirmation as the generated report.
 const DOWNLOAD_CHANNEL = "healthage:pdf-download:save";
+const CSV_DOWNLOAD_CHANNEL = "healthage:csv-download:save";
 
 // Bundled templates are at most ~8 MB; this only bounds what a renderer can push over IPC.
 const MAX_DOWNLOAD_PDF_BYTES = 64 * 1024 * 1024;
+const MAX_DOWNLOAD_CSV_BYTES = 16 * 1024 * 1024;
 const MAX_LABEL_LENGTH = 120;
 const MAX_HTML_LENGTH = 1024 * 1024;
 // Smaller-type versions of the same report, tried while it does not fit on one page.
@@ -68,19 +70,21 @@ function failure(error) {
 
 const RESERVED_WINDOWS_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
-function sanitizeFileName(rawName) {
+function sanitizeFileName(rawName, extension = "pdf") {
+  const ext = extension === "csv" ? "csv" : "pdf";
+  const extRe = new RegExp(`\\.${ext}$`, "i");
   let stem = typeof rawName === "string" ? rawName : "";
   stem = stem.replace(/\\/g, "/").split("/").pop() || "";
   stem = stem
-    .replace(/\.pdf$/i, "")
+    .replace(extRe, "")
     .replace(/[\u0000-\u001f<>:"/\\|?*]/g, "_")
     .replace(/^[.\s]+|[.\s]+$/g, "");
   if (stem.length > MAX_FILE_NAME_LENGTH) {
     stem = stem.slice(0, MAX_FILE_NAME_LENGTH).replace(/[.\s]+$/g, "");
   }
-  if (!stem) stem = "Health_Age_Report";
+  if (!stem) stem = ext === "csv" ? "Health_Age_Reports" : "Health_Age_Report";
   if (RESERVED_WINDOWS_NAMES.test(stem)) stem = `_${stem}`;
-  return `${stem}.pdf`;
+  return `${stem}.${ext}`;
 }
 
 // Text for the "saved" confirmation. The renderer supplies translated strings; they are only
@@ -101,14 +105,22 @@ function cleanLabel(value, fallback) {
   return cleaned.length > 0 && cleaned.length <= MAX_LABEL_LENGTH ? cleaned : fallback;
 }
 
-function parseSavedLabels(raw) {
+const DEFAULT_CSV_SAVED_LABELS = {
+  title: "Success",
+  message: "CSV saved successfully.",
+  close: "Close",
+  saveTitle: "Save CSV",
+  reveal: null,
+};
+
+function parseSavedLabels(raw, defaults = DEFAULT_SAVED_LABELS) {
   const labels = raw && typeof raw === "object" ? raw : {};
   return {
-    title: cleanLabel(labels.title, DEFAULT_SAVED_LABELS.title),
-    message: cleanLabel(labels.message, DEFAULT_SAVED_LABELS.message),
-    close: cleanLabel(labels.close, DEFAULT_SAVED_LABELS.close),
-    saveTitle: cleanLabel(labels.saveTitle, DEFAULT_SAVED_LABELS.saveTitle),
-    reveal: cleanLabel(labels.reveal, DEFAULT_SAVED_LABELS.reveal),
+    title: cleanLabel(labels.title, defaults.title),
+    message: cleanLabel(labels.message, defaults.message),
+    close: cleanLabel(labels.close, defaults.close),
+    saveTitle: cleanLabel(labels.saveTitle, defaults.saveTitle),
+    reveal: cleanLabel(labels.reveal, defaults.reveal),
   };
 }
 
@@ -151,6 +163,36 @@ function parseDownloadPayload(payload) {
     throw new ReportPdfError("invalid-input", "The PDF is too large to save.");
   }
   return { buffer, fileName: sanitizeFileName(fileName), labels: parseSavedLabels(labels) };
+}
+
+function parseCsvDownloadPayload(payload) {
+  if (!payload || typeof payload !== "object") {
+    throw new ReportPdfError("invalid-input", "There is no CSV data to save.");
+  }
+  const { bytes, fileName, labels } = payload;
+  let buffer;
+  if (utilTypes.isAnyArrayBuffer(bytes)) {
+    buffer = Buffer.from(bytes);
+  } else if (ArrayBuffer.isView(bytes)) {
+    buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  } else {
+    throw new ReportPdfError("invalid-input", "There is no CSV data to save.");
+  }
+  if (buffer.length < 1) {
+    throw new ReportPdfError("invalid-input", "There is no CSV data to save.");
+  }
+  if (buffer.length > MAX_DOWNLOAD_CSV_BYTES) {
+    throw new ReportPdfError("invalid-input", "The CSV is too large to save.");
+  }
+  // CSV is UTF-8 text; reject NULs so this channel cannot be used to drop a binary.
+  if (buffer.includes(0)) {
+    throw new ReportPdfError("invalid-input", "The CSV data is not valid text.");
+  }
+  return {
+    buffer,
+    fileName: sanitizeFileName(fileName, "csv"),
+    labels: parseSavedLabels(labels, DEFAULT_CSV_SAVED_LABELS),
+  };
 }
 
 // `subject` only changes the wording of the messages ("generated PDF" for the report that is
@@ -465,18 +507,21 @@ async function confirmSaved(window, filePath, labels) {
 // Shared by the generated report and by downloaded templates: native Save dialog, then an
 // atomic write, then the confirmation. Cancelling the dialog is a normal outcome, not an error,
 // and the confirmation is never shown unless the write succeeded.
-async function saveWithDialog(window, buffer, fileName, labels, dialogTitle) {
+async function saveWithDialog(window, buffer, fileName, labels, dialogTitle, kind = "pdf") {
+  const extension = kind === "csv" ? "csv" : "pdf";
+  const filterName = kind === "csv" ? "CSV" : "PDF";
+  const extRe = new RegExp(`\\.${extension}$`, "i");
   const choice = await dialog.showSaveDialog(window, {
     title: dialogTitle,
     defaultPath: path.join(getDefaultSaveDirectory(), fileName),
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
+    filters: [{ name: filterName, extensions: [extension] }],
     properties: ["createDirectory"],
   });
   if (choice.canceled || !choice.filePath) {
     return { ok: true, status: "cancelled" };
   }
 
-  const targetPath = /\.pdf$/i.test(choice.filePath) ? choice.filePath : `${choice.filePath}.pdf`;
+  const targetPath = extRe.test(choice.filePath) ? choice.filePath : `${choice.filePath}.${extension}`;
   await writePdfFile(targetPath, buffer);
   lastSaveDirectory = path.dirname(targetPath);
 
@@ -492,6 +537,10 @@ async function runSave({ documents, paper, fileName, labels }, window) {
 async function runDownload({ buffer, fileName, labels }, window) {
   assertValidPdf(buffer, "PDF file");
   return saveWithDialog(window, buffer, fileName, labels, labels.saveTitle || "Save PDF");
+}
+
+async function runCsvDownload({ buffer, fileName, labels }, window) {
+  return saveWithDialog(window, buffer, fileName, labels, labels.saveTitle || "Save CSV", "csv");
 }
 
 async function runShare({ documents, paper, fileName, labels }, window) {
@@ -534,7 +583,7 @@ function registerReportPdfIpc({ getMainWindow, getAppOrigin }) {
         return {
           ok: false,
           code: "busy",
-          message: "Another PDF export is already in progress.",
+          message: "Another export is already in progress.",
         };
       }
       jobInFlight = true;
@@ -556,6 +605,7 @@ function registerReportPdfIpc({ getMainWindow, getAppOrigin }) {
   handle(SAVE_CHANNEL, parsePayload, runSave);
   handle(SHARE_CHANNEL, parsePayload, runShare);
   handle(DOWNLOAD_CHANNEL, parseDownloadPayload, runDownload);
+  handle(CSV_DOWNLOAD_CHANNEL, parseCsvDownloadPayload, runCsvDownload);
 }
 
 module.exports = { registerReportPdfIpc, cleanupStaleShareFiles, assertReportPdf };

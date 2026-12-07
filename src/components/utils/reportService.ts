@@ -23,9 +23,11 @@ import {
   buildCsvFileName,
   buildReportRows,
   CSV_BOM,
+  CsvExportOutcome,
   EmptyGroupExportError,
   generateCSV,
 } from './csvGenerator';
+import type { SavedFileLabels } from './reportPdfShared';
 import * as Crypto from "expo-crypto";
 import { notifyLocalReportMutation } from "./reportSyncCoordinator";
 import {
@@ -926,9 +928,13 @@ interface ReportData {
   report_data: string;
 }
 
-export const exportGroupReportsToCSV = async (groupId: string, groupName: string): Promise<string> => {
+export const exportGroupReportsToCSV = async (
+  groupId: string,
+  groupName: string,
+  labels?: SavedFileLabels
+): Promise<CsvExportOutcome> => {
   if (isWeb) {
-    return webImpl().exportGroupReportsToCSV(groupId, groupName);
+    return webImpl().exportGroupReportsToCSV(groupId, groupName, labels);
   }
   try {
     const db = await waitForDatabase();
@@ -968,7 +974,7 @@ export const exportGroupReportsToCSV = async (groupId: string, groupName: string
       });
     }
 
-    return fileUri;
+    return { status: "saved", location: fileUri };
   } catch (error) {
     console.error('Export failed:', error);
     throw error;

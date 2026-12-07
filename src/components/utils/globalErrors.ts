@@ -8,8 +8,7 @@
 // drew "App crashed on startup" (later "Something went wrong !") over a working app, and nothing
 // ever removed it. Only two things are still allowed to take over the screen: a failure while the app
 // is STARTING, and an error thrown while React renders (the ErrorBoundary). Everything else is
-// either expected, so it is ignored, or it is logged and, when it matters, announced by a small
-// notice that leaves the app usable.
+// either expected, so it is ignored, or it is logged. Background failures do not show a yellow bar.
 
 /** What an uncaught error turned out to be. */
 export type GlobalErrorKind =
@@ -97,7 +96,7 @@ export const decideGlobalError = (input: {
   phase: GlobalErrorPhase;
   signedIn: boolean;
 }): GlobalErrorDecision => {
-  const { kind, source, phase, signedIn } = input;
+  const { kind, source, phase } = input;
 
   // React could not render: nothing sensible can be shown in its place.
   if (source === "render") return { kind, presentation: "fatal", log: "error" };
@@ -111,11 +110,11 @@ export const decideGlobalError = (input: {
     case "api":
       return { kind, presentation: "none", log: "warn" };
     case "network":
-      // A request that was still running when the person signed out belongs to nobody any more: nothing to
-      // announce. While signed in the person may care, and can carry on meanwhile.
-      return { kind, presentation: signedIn ? "notice" : "none", log: "warn" };
+      // Background network failures must not show the yellow bar. They are still logged.
+      return { kind, presentation: "none", log: "warn" };
     case "unexpected":
-      return { kind, presentation: phase === "starting" ? "fatal" : "notice", log: "error" };
+      // After start-up, do not show the yellow bar. Startup and React render errors still take over the screen.
+      return { kind, presentation: phase === "starting" ? "fatal" : "none", log: "error" };
   }
 };
 

@@ -84,21 +84,18 @@ test("decision: expected conditions never show anything, at any time, signed in 
   }
 });
 
-test("decision: a network failure after sign-out shows nothing; while signed in it is a notice, never full-screen", () => {
+test("decision: a network failure never shows the yellow bar, signed in or not, and is never full-screen", () => {
   assert.equal(decide({ kind: "network", phase: "running", signedIn: false }).presentation, "none");
-  assert.equal(decide({ kind: "network", phase: "running", signedIn: true }).presentation, "notice");
-  // not even during start-up: a recoverable condition is not a crash
-  assert.equal(decide({ kind: "network", phase: "starting", signedIn: true }).presentation, "notice");
+  assert.equal(decide({ kind: "network", phase: "running", signedIn: true }).presentation, "none");
+  assert.equal(decide({ kind: "network", phase: "starting", signedIn: true }).presentation, "none");
   assert.equal(decide({ kind: "network", phase: "starting", signedIn: false }).presentation, "none");
-  // still written to the console either way
   assert.equal(decide({ kind: "network", phase: "running", signedIn: false }).log, "warn");
 });
 
 test("decision: an unexpected error is fatal only while the app is starting, and always logged as an error", () => {
   assert.equal(decide({ kind: "unexpected", phase: "starting", signedIn: false }).presentation, "fatal");
-  assert.equal(decide({ kind: "unexpected", phase: "running", signedIn: true }).presentation, "notice");
-  // a programming error is reported even when nobody is signed in
-  assert.equal(decide({ kind: "unexpected", phase: "running", signedIn: false }).presentation, "notice");
+  assert.equal(decide({ kind: "unexpected", phase: "running", signedIn: true }).presentation, "none");
+  assert.equal(decide({ kind: "unexpected", phase: "running", signedIn: false }).presentation, "none");
   assert.equal(decide({ kind: "unexpected", phase: "running", signedIn: false }).log, "error");
 });
 
@@ -159,35 +156,34 @@ test("start-up failure: an unexpected error before the first screen is the full-
   assert.equal(state.getSnapshot().fatal, failure.stack);
 });
 
-test("E / an unexpected error after start-up is logged as an error and announced by a notice, not by the full-screen error", () => {
+test("E / an unexpected error after start-up is logged as an error and does not show the yellow bar or full-screen error", () => {
   const state = createGlobalErrorState();
   state.setSignedInProbe(() => true);
   state.markRunning();
   const problem = new TypeError("Cannot read properties of undefined (reading 'id')");
   const { errors } = withConsole(() => state.report(problem, "window-error"));
   assert.equal(state.getSnapshot().fatal, null);
-  assert.equal(state.getSnapshot().notice?.kind, "unexpected");
+  assert.equal(state.getSnapshot().notice, null);
   assert.equal(errors.length, 1);
   assert.equal(errors[0][1], problem, "the error itself is logged, for diagnostics");
 });
 
-test("a network notice for a signed-in person disappears when that session ends; an unexpected one does not", () => {
+test("background network and unexpected errors never publish a yellow-bar notice", () => {
   let signedIn = true;
   const state = createGlobalErrorState();
   state.setSignedInProbe(() => signedIn);
   state.markRunning();
   withConsole(() => state.report(apiError({ isNetworkError: true }), "unhandled-rejection"));
-  assert.equal(state.getSnapshot().notice?.kind, "network");
+  assert.equal(state.getSnapshot().notice, null);
   signedIn = false;
   state.sessionEnded();
   assert.equal(state.getSnapshot().notice, null);
 
   signedIn = true;
   withConsole(() => state.report(new Error("real bug"), "window-error"));
+  assert.equal(state.getSnapshot().notice, null);
   signedIn = false;
   state.sessionEnded();
-  assert.equal(state.getSnapshot().notice?.kind, "unexpected", "a programming error stays visible");
-  state.dismissNotice();
   assert.equal(state.getSnapshot().notice, null);
 });
 
@@ -209,19 +205,16 @@ test("the policy asks who is signed in at the moment of the error, so a late fai
 
 test("subscribers are told about every change and can stop listening", () => {
   const state = createGlobalErrorState();
-  state.setSignedInProbe(() => true);
-  state.markRunning();
+  state.setSignedInProbe(() => false);
   let calls = 0;
   const stop = state.subscribe(() => {
     calls += 1;
   });
   withConsole(() => state.report(new Error("one"), "window-error"));
-  assert.equal(calls, 1);
-  state.dismissNotice();
-  assert.equal(calls, 2);
+  assert.equal(calls, 1, "a start-up fatal error publishes");
   stop();
   withConsole(() => state.report(new Error("two"), "window-error"));
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
 });
 
 test("describeGlobalError never throws and prefers the stack", () => {

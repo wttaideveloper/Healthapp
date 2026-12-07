@@ -12,6 +12,7 @@ import { renderContactLineWithCanvas } from "../components/utils/contactLineCanv
 import { notify } from "../components/utils/notify";
 import { downloadPdfBytes } from "../components/utils/webPdfDownload";
 import { buildSavedFileLabels } from "../components/utils/reportPdfShared";
+import { previewAspectRatioFromAsset } from "../components/utils/previewAspectRatio";
 import { DrawerParamList } from "../navigation/DrawerNavigator";
 import i18n from "../components/i18n";
 import { useTranslation } from "react-i18next";
@@ -316,7 +317,9 @@ const prepareAssetPdf = async (
 
 const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
-  const docType: DocType = route.params.screen === "Report" ? "Report" : "Questionnaire";
+  // Web linking writes /PrintScreen with no params, so `route.params` can be missing.
+  // Treat that as Questionnaire instead of throwing (which showed "Something went wrong").
+  const docType: DocType = route.params?.screen === "Report" ? "Report" : "Questionnaire";
   const language = normalizeLanguage(i18n?.language);
 
   // The PDF actually served. It is the selected language whenever a PDF exists for it; if not
@@ -327,11 +330,7 @@ const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 
   const previews = docType === "Report" ? reportPreviewA4 : questionnairePreviewA4;
   const previewAsset = previews[templateLanguage] ?? previews.en;
-  // The page's real proportions. The preview is as large as the page allows (up to a readable cap) instead of a small
-  // page floating in a fixed-height box with empty space on both sides.
-  const previewSize = Image.resolveAssetSource(previewAsset);
-  const previewAspectRatio =
-    previewSize?.width && previewSize?.height ? previewSize.width / previewSize.height : 1 / 1.414;
+  const previewAspectRatio = previewAspectRatioFromAsset(previewAsset);
 
   const getTemplateAsset = (paperSize: PaperSize): number =>
     templates[paperSize][templateLanguage] ?? templates[paperSize].en;
