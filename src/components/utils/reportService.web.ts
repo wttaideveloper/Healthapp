@@ -12,9 +12,12 @@ import {
   buildCsvFileName,
   buildReportRows,
   CSV_BOM,
+  CsvExportOutcome,
   EmptyGroupExportError,
   generateCSV,
 } from "./csvGenerator";
+import type { SavedFileLabels } from "./reportPdfShared";
+import { downloadCsvBytes } from "./webCsvDownload";
 import {
   recoverWebReportStorageJournalUnlocked,
   withWebReportStorageLock as withStorageLock,
@@ -1204,8 +1207,9 @@ export const updateAddress = async (address: string) => saveSettings(null, null,
 
 export const exportGroupReportsToCSV = async (
   groupId: string,
-  groupName: string
-): Promise<string> => {
+  groupName: string,
+  labels?: SavedFileLabels
+): Promise<CsvExportOutcome> => {
   const reports = await getReportsByGroup(groupId);
   if (!reports.length) {
     throw new EmptyGroupExportError();
@@ -1213,20 +1217,20 @@ export const exportGroupReportsToCSV = async (
 
   const csv = CSV_BOM + generateCSV(buildReportRows(reports));
   const fileName = buildCsvFileName(groupName);
+  const bytes = new TextEncoder().encode(csv);
+  const outcome = await downloadCsvBytes(bytes, fileName, labels);
 
-  if (typeof document === "undefined" || typeof Blob === "undefined") {
-    throw new Error("CSV download is not available in this environment.");
+  if (outcome.status === "cancelled") {
+    return { status: "cancelled", location: "" };
   }
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return fileName;
+  if (outcome.status === "saved") {
+    return {
+      status: "saved",
+      location: outcome.location || fileName,
+      confirmed: outcome.confirmed,
+    };
+  }
+  return { status: "browser-download", location: fileName };
 };
 
 export const getTotalReportCount = async () => {

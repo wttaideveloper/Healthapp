@@ -96,6 +96,7 @@ const HistoryScreen: React.FC = () => {
   const [isNewGroupPressed, setIsNewGroupPressed] = useRouteDraft(draftKey, "isNewGroupPressed", false);
   const [newGroupName, setNewGroupName] = useRouteDraft(draftKey, "newGroupName", "");
   const [searchGroupName, setSearchGroupName] = useRouteDraft(draftKey, "searchGroupName", "");
+  const [groupListSearch, setGroupListSearch] = useRouteDraft(draftKey, "groupListSearch", "");
   const [isExistingGroupPressed, setIsExistingGroupPressed] =
     useRouteDraft(draftKey, "isExistingGroupPressed", false);
 
@@ -251,6 +252,13 @@ const HistoryScreen: React.FC = () => {
   const [selectedGroupIdsToDelete, setSelectedGroupIdsToDelete] =
     useRouteDraft<string[]>(draftKey, "selectedGroupIdsToDelete", NO_IDS);
   const [groupsArray, setGroupsArray] = React.useState([]);
+  const visibleGroups = React.useMemo(() => {
+    const query = groupListSearch.trim().toLowerCase();
+    if (!query) return groupsArray;
+    return groupsArray.filter((group: { name?: string }) =>
+      String(group?.name ?? "").toLowerCase().includes(query)
+    );
+  }, [groupsArray, groupListSearch]);
   // Why the groups could not be loaded (null = they loaded). An empty list and a failed read are
   // different things: a failure is shown as an error with a retry, never as "no groups".
   const [groupsError, setGroupsError] = React.useState<null | "unavailable" | "failed">(null);
@@ -484,8 +492,34 @@ const HistoryScreen: React.FC = () => {
     if (exportingGroupId) return;
     setExportingGroupId(groupId);
     try {
-      const location = await exportGroupReportsToCSV(groupId, groupName);
-      notify(t("success"), `${t("exportedTo")} ${location}`);
+      const result = await exportGroupReportsToCSV(groupId, groupName, {
+        title: t("success"),
+        message: t("csvSavedSuccessfully", {
+          defaultValue: "CSV saved successfully.",
+        }),
+        close: t("Fs_Close"),
+        saveTitle: t("csvSaveDialogTitle", { defaultValue: "Save CSV" }),
+        reveal:
+          Platform.OS === "web" &&
+          typeof navigator !== "undefined" &&
+          /Win/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`)
+            ? t("showInFileExplorer", {
+                defaultValue: "Show in File Explorer",
+              })
+            : t("showInFinder", { defaultValue: "Show in Finder" }),
+      });
+      // Desktop already showed file name + folder + Show in Finder. Cancelling Save is not success.
+      if (result.status === "cancelled" || result.confirmed) return;
+      if (result.status === "browser-download") {
+        notify(
+          t("success"),
+          `${t("exportedTo")} ${result.location}\n${t("csvCheckDownloads", {
+            defaultValue: "Look in your Downloads folder.",
+          })}`
+        );
+        return;
+      }
+      notify(t("success"), `${t("exportedTo")} ${result.location}`);
     } catch (error) {
       notify(
         t("Error"),
@@ -788,37 +822,80 @@ const HistoryScreen: React.FC = () => {
             marginVertical: 20,
           }}
         >
-          <TouchableOpacity
-            onPress={() => setFilterModalVisible(true)}
-            style={{
-              width: "30%",
-              borderWidth: 1,
-              borderColor: "#dfe9f0",
-              backgroundColor: "white",
-              borderRadius: 99999,
-              flexDirection: "row",
-              alignItems: "center",
-              padding: 5,
-            }}
-          >
-            <LinearGradient
-              colors={["#1195CD", "#2B5EA2"]}
+          {tab == "Group" ? (
+            <View
               style={{
-                padding: 10,
+                width: "60%",
+                maxWidth: 420,
+                borderWidth: 1,
+                borderColor: "#dfe9f0",
+                backgroundColor: "white",
                 borderRadius: 99999,
-                backgroundColor: "#1195CD",
+                flexDirection: "row",
+                alignItems: "center",
+                padding: 5,
               }}
             >
-              <Image
-                source={icons.filter}
-                style={{ width: 14, height: 14 }}
-              ></Image>
-            </LinearGradient>
-
-            <View style={{ padding: 10 }}>
-              <Font text="Hs_Filter" style={{ color: "#262F40" }}></Font>
+              <LinearGradient
+                colors={["#1195CD", "#2B5EA2"]}
+                style={{
+                  padding: 10,
+                  borderRadius: 99999,
+                  backgroundColor: "#1195CD",
+                }}
+              >
+                <Image
+                  source={icons.search}
+                  style={{ width: 14, height: 14 }}
+                ></Image>
+              </LinearGradient>
+              <TextInput
+                value={groupListSearch}
+                placeholder={t("Hs_Search")}
+                placeholderTextColor={"#b2b2b2"}
+                onChangeText={setGroupListSearch}
+                style={{
+                  padding: 10,
+                  flex: 1,
+                  ...(Platform.OS === "web"
+                    ? { outlineWidth: 0, outlineStyle: "none" as const }
+                    : {}),
+                }}
+              />
             </View>
-          </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={() => setFilterModalVisible(true)}
+              style={{
+                width: "30%",
+                borderWidth: 1,
+                borderColor: "#dfe9f0",
+                backgroundColor: "white",
+                borderRadius: 99999,
+                flexDirection: "row",
+                alignItems: "center",
+                padding: 5,
+              }}
+            >
+              <LinearGradient
+                colors={["#1195CD", "#2B5EA2"]}
+                style={{
+                  padding: 10,
+                  borderRadius: 99999,
+                  backgroundColor: "#1195CD",
+                }}
+              >
+                <Image
+                  source={icons.filter}
+                  style={{ width: 14, height: 14 }}
+                ></Image>
+              </LinearGradient>
+
+              <View style={{ padding: 10 }}>
+                <Font text="Hs_Filter" style={{ color: "#262F40" }}></Font>
+              </View>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
       <View
@@ -952,6 +1029,7 @@ const HistoryScreen: React.FC = () => {
         <Button
           onPress={() => {
             setTab("Group");
+            setFilterModalVisible(false);
             if (tab == "List") {
               setIsSelectAll(false);
             }
@@ -986,7 +1064,7 @@ const HistoryScreen: React.FC = () => {
             <TouchableOpacity
               onPress={() => {
                 tab == "Group"
-                  ? handleSelectAllToggleForGroups(groupsArray)
+                  ? handleSelectAllToggleForGroups(visibleGroups)
                   : handleSelectAllToggle(reports);
               }}
             >
@@ -1414,8 +1492,8 @@ const HistoryScreen: React.FC = () => {
                 <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>{t("retryLabel")}</Text>
               </TouchableOpacity>
             </View>
-          ) : groupsArray.length ? (
-            groupsArray.map((val, index) => (
+          ) : visibleGroups.length ? (
+            visibleGroups.map((val, index) => (
               <TouchableOpacity
                 onPress={() => {
                   if (isSelectAll) {
@@ -2067,7 +2145,7 @@ const HistoryScreen: React.FC = () => {
         </View>
       )}
       <FilterModal
-        isModalVisible={filterModalVisible}
+        isModalVisible={filterModalVisible && tab !== "Group"}
         toggleModal={() => setFilterModalVisible(!filterModalVisible)}
         filterName={filterName}
         setFilterName={setFilterName}

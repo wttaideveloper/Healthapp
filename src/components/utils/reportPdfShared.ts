@@ -29,7 +29,10 @@ type Translate = (key: string, options?: any) => string;
  * file manager of the platform the app is running on (Finder, File Explorer); on any other platform
  * it is left out and the desktop app uses its generic wording.
  */
-export const buildSavedFileLabels = (t: Translate): SavedFileLabels => {
+export const buildSavedFileLabels = (
+  t: Translate,
+  kind: "pdf" | "csv" = "pdf"
+): SavedFileLabels => {
   const platform =
     typeof navigator !== "undefined" ? `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}` : "";
   const reveal = /Mac/i.test(platform)
@@ -37,12 +40,17 @@ export const buildSavedFileLabels = (t: Translate): SavedFileLabels => {
     : /Win/i.test(platform)
     ? t("showInFileExplorer", { defaultValue: "Show in File Explorer" })
     : undefined;
+  const isCsv = kind === "csv";
 
   return {
     title: t("success"),
-    message: t("pdfSavedSuccessfully"),
+    message: isCsv
+      ? t("csvSavedSuccessfully", { defaultValue: "CSV saved successfully." })
+      : t("pdfSavedSuccessfully"),
     close: t("Fs_Close"),
-    saveTitle: t("pdfSaveDialogTitle", { defaultValue: "Save PDF" }),
+    saveTitle: isCsv
+      ? t("csvSaveDialogTitle", { defaultValue: "Save CSV" })
+      : t("pdfSaveDialogTitle", { defaultValue: "Save PDF" }),
     ...(reveal ? { reveal } : {}),
   };
 };
