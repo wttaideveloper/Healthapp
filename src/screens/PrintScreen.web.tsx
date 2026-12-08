@@ -16,6 +16,8 @@ import { previewAspectRatioFromAsset } from "../components/utils/previewAspectRa
 import { DrawerParamList } from "../navigation/DrawerNavigator";
 import i18n from "../components/i18n";
 import { useTranslation } from "react-i18next";
+import PrintableDocumentPreview from "../components/PrintableDocumentPreview";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type PrintScreenProps = DrawerScreenProps<DrawerParamList, "PrintScreen">;
 type PaperSize = "A4_SIZE" | "US_LETTER";
@@ -317,6 +319,7 @@ const prepareAssetPdf = async (
 
 const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   // Web linking writes /PrintScreen with no params, so `route.params` can be missing.
   // Treat that as Questionnaire instead of throwing (which showed "Something went wrong").
   const docType: DocType = route.params?.screen === "Report" ? "Report" : "Questionnaire";
@@ -385,59 +388,79 @@ const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   };
 
   return (
-    <ScrollView
-      style={styles.scrollView}
-      contentContainerStyle={styles.container}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.header}>
+    <View style={styles.screen}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 10) }]}>
         <Font
           text={docType === "Report" ? "PrintReport" : "PrintQuestion"}
           style={styles.headerTitle}
         />
-        <TouchableOpacity onPress={() => goBackOrFallback(navigation, { name: "Main" })} style={styles.closeBtn}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t("Fs_Close")}
+          onPress={() => goBackOrFallback(navigation, { name: "Main" })}
+          style={styles.closeBtn}
+        >
           <Font text="Fs_Close" style={styles.closeText} />
           <Image source={icons.close} style={styles.closeIcon} />
         </TouchableOpacity>
       </View>
 
-      <View style={styles.previewWrap}>
-        <Image source={previewAsset} style={[styles.preview, { aspectRatio: previewAspectRatio }]} resizeMode="contain" />
-      </View>
+      <ScrollView
+        style={styles.previewScroll}
+        contentContainerStyle={styles.previewContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <PrintableDocumentPreview
+          docType={docType}
+          previewAsset={previewAsset}
+          previewAspectRatio={previewAspectRatio}
+        />
 
       {usingFallbackTemplate ? (
         <Text style={styles.fallbackNotice}>{t("printableUnavailableNotice")}</Text>
       ) : null}
+      </ScrollView>
 
-      <Button title="Hs_Download" style={styles.primaryBtn} onPress={() => handleDownload("A4_SIZE")} />
-      <Button
-        title="downloadUsLetter"
-        style={styles.secondaryBtn}
-        onPress={() => handleDownload("US_LETTER")}
-      />
-
-      <Text style={styles.note}>{t("webDownloadTemplatesNote")}</Text>
-    </ScrollView>
+      <View style={[styles.actionFooter, { paddingBottom: Math.max(insets.bottom, 24) }]}>
+        <View style={styles.actionButtons}>
+          <Button type="intro" title="Hs_Download" style={styles.primaryBtn} onPress={() => handleDownload("A4_SIZE")} />
+          <Button
+            type="intro"
+            title="downloadUsLetter"
+            style={styles.secondaryBtn}
+            onPress={() => handleDownload("US_LETTER")}
+          />
+        </View>
+        <Text style={styles.note}>{t("webDownloadTemplatesNote")}</Text>
+      </View>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  scrollView: { flex: 1, backgroundColor: "white" },
-  container: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 24, flexGrow: 1 },
-  header: { marginVertical: 20, flexDirection: "row", justifyContent: "space-between" },
-  headerTitle: { fontWeight: 700, fontSize: 20, color: "#262F40" },
-  closeBtn: { flexDirection: "row", gap: 4, justifyContent: "center", alignItems: "center" },
+  screen: { flex: 1, backgroundColor: "#F4F7FB" },
+  header: {
+    minHeight: 60,
+    paddingHorizontal: 18,
+    paddingBottom: 11,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E7EDF4",
+  },
+  headerTitle: { flex: 1, fontWeight: 700, fontSize: 20, color: "#262F40" },
+  closeBtn: { flexDirection: "row", gap: 4, justifyContent: "center", alignItems: "center", minHeight: 42, flexShrink: 0 },
   closeText: { fontWeight: 500, fontSize: 16, color: "#0C9FD5" },
   closeIcon: { width: 25, height: 25 },
-  previewWrap: { width: "100%", alignItems: "center" },
-  // 560 keeps the 450-490 px preview renders sharp; the downloaded PDF itself is full resolution.
-  preview: {
-    width: "100%",
-    maxWidth: 560,
-    borderWidth: 2,
-    borderColor: "#DFE9F0",
-    borderRadius: 12,
-  },
+  previewScroll: { flex: 1 },
+  previewContent: { flexGrow: 1, alignItems: "stretch", paddingHorizontal: 12, paddingVertical: 14 },
+  actionFooter: { paddingTop: 10, paddingHorizontal: 16, backgroundColor: "#FFFFFF", borderTopWidth: 1, borderTopColor: "#E7EDF4" },
+  actionButtons: { width: "100%", maxWidth: 920, alignSelf: "center", flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  primaryBtn: { flex: 1, flexBasis: 180, padding: 10, marginTop: 0 },
+  secondaryBtn: { flex: 1, flexBasis: 180, padding: 10, marginTop: 0 },
   fallbackNotice: {
     marginTop: 16,
     padding: 10,
@@ -448,9 +471,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     textAlign: "center",
   },
-  primaryBtn: { padding: 10, marginTop: 30 },
-  secondaryBtn: { padding: 10, marginTop: 12 },
-  note: { marginTop: 14, color: "#7D8699", fontSize: 12, lineHeight: 16, textAlign: "center" },
+  note: { width: "100%", maxWidth: 920, alignSelf: "center", marginTop: 8, color: "#7D8699", fontSize: 12, lineHeight: 16, textAlign: "center" },
 });
 
 export default PrintScreenWeb;

@@ -1,8 +1,8 @@
-import { Platform } from "react-native";
+import { Platform, type TextStyle } from "react-native";
 
 /** Hide the inner input outline so only the field box (email, or password + eye) shows the ring. */
 export const authInnerInputStyle = Platform.OS === "web"
-  ? { outlineWidth: 0, outlineStyle: "none" as const }
+  ? ({ outlineWidth: 0, outlineStyle: "none" } as unknown as TextStyle)
   : {};
 
 /**

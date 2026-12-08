@@ -214,7 +214,8 @@ const FilterModalWeb: React.FC<FilterModalProps> = ({
 
 const styles = StyleSheet.create({
   overlay: {
-    position: "fixed",
+    // The overlay is portaled to document.body, so fixed positioning keeps it viewport-bound.
+    position: "fixed" as any,
     top: 0,
     right: 0,
     bottom: 0,
@@ -281,8 +282,9 @@ const styles = StyleSheet.create({
   },
   nameInput: {
     outlineWidth: 0,
-    outlineStyle: "none" as const,
-  },
+    // RN's TextStyle omits the browser-only `none` value, although RN Web supports it.
+    outlineStyle: "none" as any,
+  } as any,
   dateRow: {
     flexDirection: "row",
     justifyContent: "center",

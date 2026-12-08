@@ -247,10 +247,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         <View style={styles.mobileHeroBody}>
           <Font
             text="helpCalculateHealthAge"
-            style={[
-              styles.mobileHeadline,
-              height < 650 && styles.mobileHeadlineCompact,
-            ]}
+            style={{
+              ...styles.mobileHeadline,
+              ...(height < 650 ? styles.mobileHeadlineCompact : {}),
+            }}
           ></Font>
           <Image
             source={require("../../assets/images/bg-hero.png")}

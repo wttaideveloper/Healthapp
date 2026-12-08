@@ -18,6 +18,8 @@ import { useTranslation } from "react-i18next";
 import * as Sharing from "expo-sharing";
 import { forwardIcon } from "../components/utils/rtl";
 import { previewAspectRatioFromAsset } from "../components/utils/previewAspectRatio";
+import PrintableDocumentPreview from "../components/PrintableDocumentPreview";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type PrintScreenProps = DrawerScreenProps<DrawerParamList, "PrintScreen">;
 type PaperSize = "A4_SIZE" | "US_LETTER";
@@ -268,6 +270,7 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   });
   const { t } = useTranslation();
   const [downloadModal, setDownloadModal] = React.useState(false);
+  const insets = useSafeAreaInsets();
 
   const docType: DocType = route.params?.screen === "Report" ? "Report" : "Questionnaire";
   const language = normalizeLanguage(i18n?.language);
@@ -417,72 +420,47 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
 
   return (
     <View style={styles.screen}>
-      {/* The page scrolls: the preview has a fixed height and the (translated) notice can run to
-          several lines, so on a short phone or a small Catalyst window the Download button would
-          otherwise be pushed off-screen with no way to reach it. */}
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.container}
-        showsVerticalScrollIndicator={false}
-      >
-      <View
-        style={{
-          marginVertical: 20,
-          flexDirection: "row",
-          justifyContent: "space-between",
-        }}
-      >
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <Font
           text={docType === "Report" ? "PrintReport" : "PrintQuestion"}
-          style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
+          style={styles.headerTitle}
         />
         <TouchableOpacity
-          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} onPress={() => goBackOrFallback(navigation, { name: "Main" })}
-          style={{
-            flexDirection: "row",
-            gap: 4,
-            justifyContent: "center",
-            alignItems: "center",
-          }}
+          accessibilityRole="button"
+          accessibilityLabel={t("Fs_Close")}
+          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+          onPress={() => goBackOrFallback(navigation, { name: "Main" })}
+          style={styles.closeButton}
         >
-          <Font
-            text="Fs_Close"
-            style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-          />
-          <Image source={icons.close} style={{ width: 25, height: 25 }} />
+          <Font text="Fs_Close" style={styles.closeText} />
+          <Image source={icons.close} style={styles.closeIcon} />
         </TouchableOpacity>
       </View>
 
-      <View
-        style={{
-          width: "100%",
-          alignItems: "center",
-        }}
+      <ScrollView
+        style={styles.previewScroll}
+        contentContainerStyle={styles.previewContent}
+        showsVerticalScrollIndicator={false}
       >
-        <Image
-          source={previewAsset}
-          style={{
-            width: "100%",
-            maxWidth: 560,
-            aspectRatio: previewAspectRatio,
-            borderWidth: 2,
-            borderColor: "#DFE9F0",
-            borderRadius: 12,
-          }}
-          resizeMode="contain"
+        <PrintableDocumentPreview
+          docType={docType}
+          previewAsset={previewAsset}
+          previewAspectRatio={previewAspectRatio}
         />
-      </View>
 
       {usingFallbackTemplate ? (
         <Text style={styles.fallbackNotice}>{t("printableUnavailableNotice")}</Text>
       ) : null}
-
-      <Button
-        title="Hs_Download"
-        style={{ padding: 10, marginTop: 40 }}
-        onPress={() => setDownloadModal(true)}
-      />
       </ScrollView>
+
+      <View style={[styles.actionFooter, { paddingBottom: Math.max(insets.bottom, 24) }]}>
+        <Button
+          type="intro"
+          title="Hs_Download"
+          style={styles.downloadButton}
+          onPress={() => setDownloadModal(true)}
+        />
+      </View>
 
       <Modal
         isVisible={downloadModal}
@@ -493,7 +471,7 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
         swipeDirection="down"
         style={styles.modal}
       >
-        <View style={styles.modalContent}>
+        <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 14) }]}>
           <Font
             text="downloadOptions"
             style={{ color: "#274273", fontSize: 18, fontWeight: 700 }}
@@ -539,20 +517,63 @@ export default PrintScreen;
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "white",
+    backgroundColor: "#F4F7FB",
   },
-  scroll: {
+  header: {
+    minHeight: 62,
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E7EDF4",
+  },
+  headerTitle: {
+    flex: 1,
+    fontWeight: 700,
+    fontSize: 20,
+    color: "#262F40",
+  },
+  closeButton: {
+    flexDirection: "row",
+    gap: 4,
+    justifyContent: "center",
+    alignItems: "center",
+    minHeight: 42,
+    flexShrink: 0,
+  },
+  closeText: {
+    fontWeight: 500,
+    fontSize: 16,
+    color: "#0C9FD5",
+  },
+  closeIcon: {
+    width: 25,
+    height: 25,
+  },
+  previewScroll: {
     flex: 1,
   },
-  // The ScrollView's content container: flexGrow (not flex: 1) so a tall window still spreads the
-  // content out while a short one lets it grow past the screen and scroll.
-  container: {
+  previewContent: {
     flexGrow: 1,
-    backgroundColor: "white",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    flexDirection: "column",
-    justifyContent: "space-between",
+    alignItems: "stretch",
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+  },
+  actionFooter: {
+    paddingTop: 10,
+    paddingHorizontal: 16,
+    backgroundColor: "#FFFFFF",
+    borderTopWidth: 1,
+    borderTopColor: "#E7EDF4",
+  },
+  downloadButton: {
+    width: "100%",
+    minHeight: 48,
+    marginTop: 0,
   },
   fallbackNotice: {
     marginTop: 16,
