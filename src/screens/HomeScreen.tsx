@@ -260,21 +260,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             ]}
           />
         </View>
-      <View style={styles.mobileAboutFooter}>
-        <View style={styles.mobileAboutHeadingRow}>
-          <Text style={styles.mobileAboutTitle}>{t("aboutTheAppTitle")}</Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            onPress={() => navigation.navigate("AboutAppScreen")}
-            style={styles.mobileAboutLinkButton}
-          >
-            <Text style={styles.mobileAboutLink}>{t("about")}</Text>
-          </TouchableOpacity>
-        </View>
-        <Text style={styles.mobileAboutDescription} numberOfLines={2}>
-          {t("aboutTheAppDesc")}
-        </Text>
-      </View>
       </View>
       <Button
         type="intro"
@@ -325,49 +310,6 @@ const styles = StyleSheet.create({
   mobileHeadlineCompact: {
     fontSize: 21,
     lineHeight: 26,
-  },
-  mobileAboutFooter: {
-    width: "100%",
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "#DCE6F0",
-  },
-  mobileAboutHeadingRow: {
-    width: "100%",
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    columnGap: 12,
-    rowGap: 4,
-    marginBottom: 4,
-  },
-  mobileAboutTitle: {
-    flexShrink: 1,
-    color: "#20497F",
-    fontSize: 15,
-    fontWeight: "700",
-    textAlign: "auto",
-  },
-  mobileAboutLinkButton: {
-    minHeight: 36,
-    minWidth: 44,
-    justifyContent: "center",
-    paddingHorizontal: 4,
-  },
-  mobileAboutLink: {
-    color: "#2B57A6",
-    fontSize: 13,
-    fontWeight: "600",
-    textDecorationLine: "underline",
-    textAlign: "auto",
-  },
-  mobileAboutDescription: {
-    color: "#566478",
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: "auto",
   },
   welcomeText: {
     fontSize: 24,

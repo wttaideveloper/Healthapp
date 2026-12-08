@@ -67,6 +67,7 @@ const ASSESSMENT_FLOW = ["healthAgeTest", "QuestionsScreen", "InterestScreen"];
 const TAB_TO_DESKTOP_ROUTE: Record<string, string> = {
   Purchase: "Purchase",
   History: "HistoryScreen",
+  About: "AboutAppScreen",
   Account: "Account",
 };
 
@@ -75,6 +76,7 @@ const TAB_TO_DESKTOP_ROUTE: Record<string, string> = {
  * not as a drawer screen.
  */
 const DESKTOP_TO_TAB_ROUTE: Record<string, string> = {
+  AboutAppScreen: "About",
   Account: "Account",
 };
 

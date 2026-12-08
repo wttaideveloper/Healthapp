@@ -143,3 +143,4 @@ test("desktop -> mobile: the desktop Account screen reopens as the Account tab, 
   assert.equal(tab.name, "Account");
   assert.equal(tab.key, "Account-k");
 });
+

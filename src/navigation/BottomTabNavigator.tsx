@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import HomeScreen from "../screens/HomeScreen";
 import PurchaseScreen from "../screens/PurchaseScreen";
 import HistoryScreen from "../screens/HistoryScreen";
+import AboutAppScreen from "../screens/AboutAppScreen";
 import AccountScreen from "../screens/AccountScreen";
 import UpgradeModal from "../components/upgradeModal";
 import { useSubscription } from "../context/subScriptionContext";
@@ -16,6 +17,7 @@ export type BottomTabParamList = {
   Home: undefined;
   Purchase: undefined;
   History: undefined;
+  About: undefined;
   Account: undefined;
 };
 
@@ -48,6 +50,10 @@ const BottomTabNavigator: React.FC<{ navigation: any }> = ({ navigation }) => {
                 ? focused
                   ? "time"
                   : "time-outline"
+                : route.name === "About"
+                ? focused
+                  ? "information-circle"
+                  : "information-circle-outline"
                 : focused
                 ? "person"
                 : "person-outline";
@@ -96,6 +102,11 @@ const BottomTabNavigator: React.FC<{ navigation: any }> = ({ navigation }) => {
               }
             },
           })}
+        />
+        <Tab.Screen
+          name="About"
+          component={AboutAppScreen}
+          options={{ tabBarLabel: t("about") }}
         />
         <Tab.Screen
           name="Account"
