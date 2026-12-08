@@ -223,6 +223,10 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
   const hPad = isCompact ? 16 : 24;
 
   const [focusedKey, setFocusedKey] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setFocusedKey(null);
+  }, [visible]);
+
   const focusProps = (key: string) =>
     isWeb
       ? {
@@ -382,7 +386,9 @@ const UpgradeModal: React.FC<upgradeModalProps> = ({
                 </View>
 
                 {!canPurchase ? (
-                  <Text style={styles.autoRenewNotice}>{t("purchaseRequiresAccountDesc")}</Text>
+                  <Text style={styles.accountRequiredNotice}>
+                    {t("purchaseRequiresAccountDesc")}
+                  </Text>
                 ) : null}
 
                 <TouchableOpacity
@@ -620,6 +626,17 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 16,
     marginTop: 4,
+  },
+  accountRequiredNotice: {
+    width: "100%",
+    flexShrink: 1,
+    paddingHorizontal: 4,
+    marginTop: 4,
+    marginBottom: 12,
+    fontSize: 12,
+    color: "#5B6B82",
+    textAlign: "center",
+    lineHeight: 18,
   },
   upgradeBtnWrapper: {
     width: "100%",

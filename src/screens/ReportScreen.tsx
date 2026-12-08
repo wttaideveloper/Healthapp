@@ -5,6 +5,7 @@ import {
   BackHandler,
   Image,
   Linking,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -185,6 +186,7 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   // Report PDF export state. The ref is the real re-entrancy guard (it changes synchronously,
   // so a fast double tap cannot start two exports); the state only drives the buttons' look.
   const [pdfAction, setPdfAction] = React.useState<"save" | "share" | null>(null);
+  const [showShareFallback, setShowShareFallback] = React.useState(false);
   const [reportPaper, setReportPaper] = React.useState<ReportPaper>("A4");
   const pdfExportLockRef = React.useRef(false);
 
@@ -471,6 +473,14 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       // "handed-off": the OS share/print UI owns the outcome and never reports it back.
       // "cancelled": the user dismissed the Save dialog. Neither shows a success or error.
     } catch (error) {
+      if (
+        action === "share" &&
+        isReportPdfError(error) &&
+        (error.code === "sharing-unavailable" || error.code === "unsupported")
+      ) {
+        setShowShareFallback(true);
+        return;
+      }
       console.error(`Report PDF ${action} failed:`, error);
       notify(t("errorTitle"), describePdfFailure(action, error));
     } finally {
@@ -480,6 +490,63 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
 
   const downloadPDF = () => runPdfExport("save");
   const SharePDF = () => runPdfExport("share");
+
+  const getReportSummary = () => [
+    `${t("Rs_CustomizedReport")}: ${userName}`,
+    `${t("age")}: ${userAge}`,
+    `${t("gender")}: ${userGender}`,
+    `${t("height")}: ${userHeight}`,
+    `${t("weight")}: ${userWeight}`,
+    `${t("BloodGlucose")}: ${glucoseDisplayLines.join("; ")}`,
+    `${t("BloodPressure")}: ${bloodPressure}`,
+    `${t("BMI")}: ${bmiText}`,
+    `${t("Rs_HealthAge")}: ${healthAgeText}`,
+    `${t("Rs_Recommendations")}:\n${recommendations.map((rec) => `• ${t(rec.title)}: ${t(rec.description)}`).join("\n") || "NA"}`,
+  ].join("\n");
+
+  const copyReportSummary = async () => {
+    const summary = getReportSummary();
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(summary);
+      } else if (typeof document !== "undefined") {
+        const textarea = document.createElement("textarea");
+        textarea.value = summary;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+        if (!copied) throw new Error("Clipboard copy was not accepted");
+      } else {
+        throw new Error("Clipboard is unavailable");
+      }
+      setShowShareFallback(false);
+      notify(t("success"), t("shareSummaryCopied", { defaultValue: "Report summary copied to the clipboard." }));
+    } catch {
+      notify(t("Error"), t("shareSummaryCopyFailed", { defaultValue: "Could not copy the report summary." }));
+    }
+  };
+
+  const emailReportSummary = async () => {
+    const manualAttachmentNote = t("shareEmailAttachmentNote", {
+      defaultValue: "This email contains a report summary only. Download the PDF and attach it manually to send the full report.",
+    });
+    const mailto = `mailto:?subject=${encodeURIComponent(t("healthReport"))}&body=${encodeURIComponent(`${getReportSummary()}\n\n${manualAttachmentNote}`)}`;
+    try {
+      await Linking.openURL(mailto);
+      setShowShareFallback(false);
+    } catch {
+      notify(t("Error"), t("unableToOpenEmail", { defaultValue: "Could not open your email application." }));
+    }
+  };
+
+  const downloadFromShareFallback = () => {
+    setShowShareFallback(false);
+    downloadPDF();
+  };
 
   // Back handler is registered via useFocusEffect above.
   // confirmDialog rather than Alert.alert: on web/Electron Alert.alert shows nothing and never runs
@@ -817,6 +884,71 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
           ></Button>
         </View>
       </View>
+      <Modal
+        visible={showShareFallback}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowShareFallback(false)}
+      >
+        <View style={styles.shareModalOverlay}>
+          <View
+            style={[styles.shareModal, isRTL(reportLanguage) ? { direction: "rtl" } : null]}
+            accessibilityViewIsModal
+            accessibilityLabel={t("Rs_ShareReport")}
+          >
+            <View style={styles.shareModalHeader}>
+              <Text accessibilityRole="header" style={styles.shareModalTitle}>
+                {t("Rs_ShareReport")}
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t("Fs_Close")}
+                onPress={() => setShowShareFallback(false)}
+                style={styles.shareModalClose}
+              >
+                <Text style={styles.shareModalCloseText}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.shareModalDescription}>
+              {t("shareReportFallbackDescription", {
+                defaultValue: "Choose how you would like to share this report.",
+              })}
+            </Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={downloadFromShareFallback}
+              style={styles.shareModalPrimaryAction}
+            >
+              <Text style={styles.shareModalPrimaryText}>
+                {t("shareDownloadPdf", { defaultValue: "Download PDF" })}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={copyReportSummary}
+              style={styles.shareModalAction}
+            >
+              <Text style={styles.shareModalActionText}>
+                {t("shareCopySummary", { defaultValue: "Copy Report Summary" })}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={emailReportSummary}
+              style={styles.shareModalAction}
+            >
+              <Text style={styles.shareModalActionText}>
+                {t("shareEmailReport", { defaultValue: "Email Report" })}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.shareModalNote}>
+              {t("shareEmailAttachmentNote", {
+                defaultValue: "Email includes a summary only. Download the PDF and attach it manually to send the full report.",
+              })}
+            </Text>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -1141,5 +1273,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
   },
+  shareModalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(12, 24, 42, 0.48)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+  shareModal: {
+    width: "100%",
+    maxWidth: 520,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    padding: 22,
+    gap: 12,
+    shadowColor: "#102A43",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 20,
+    elevation: 8,
+  },
+  shareModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  shareModalTitle: {
+    flex: 1,
+    color: "#284374",
+    fontSize: 20,
+    fontWeight: "700",
+    textAlign: "auto",
+  },
+  shareModalClose: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#F1F5F9",
+  },
+  shareModalCloseText: { color: "#284374", fontSize: 26, lineHeight: 30 },
+  shareModalDescription: { color: "#3E5964", fontSize: 14, lineHeight: 21, textAlign: "auto" },
+  shareModalPrimaryAction: {
+    minHeight: 46,
+    borderRadius: 10,
+    backgroundColor: "#284374",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 14,
+  },
+  shareModalPrimaryText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700", textAlign: "center" },
+  shareModalAction: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: "#D7E1EC",
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 14,
+  },
+  shareModalActionText: { color: "#284374", fontSize: 15, fontWeight: "600", textAlign: "center" },
+  shareModalNote: { color: "#596B7B", fontSize: 12, lineHeight: 18, textAlign: "auto" },
 
 });

@@ -545,9 +545,9 @@ async function runCsvDownload({ buffer, fileName, labels }, window) {
 
 async function runShare({ documents, paper, fileName, labels }, window) {
   if (process.platform !== "darwin") {
-    // Only macOS exposes a native share sheet to Electron. Elsewhere, sharing falls back to
-    // saving the file so the user can attach it themselves; the result says "saved".
-    return runSave({ documents, paper, fileName, labels }, window);
+    // Electron exposes the native share sheet only on macOS. Do not silently turn Share into
+    // Save on Windows; the renderer presents its desktop sharing options instead.
+    throw new ReportPdfError("sharing-unavailable", "Desktop file sharing is not available.");
   }
 
   const pdf = await renderReportPdf(documents, paper);

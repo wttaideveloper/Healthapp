@@ -5,9 +5,8 @@
 // to a PDF locally (webContents.printToPDF), validates it, then shows a native Save dialog
 // or the macOS share sheet. No report data is sent to any server.
 //
-// Plain browser: there is no way to produce a PDF file locally without a PDF service, so
-// the report opens in the browser's print dialog ("Save as PDF"), as before. Nothing is
-// uploaded.
+// Plain browser: the print API does not expose its PDF as a File/Blob, so native file sharing
+// is unavailable. The report screen offers download, copy-summary and email fallbacks.
 
 import {
   assertReportPdfInput,
@@ -155,6 +154,12 @@ const exportReportPdf = async (
       "unsupported",
       "Please update the Health Age app to export PDF reports."
     );
+  }
+
+  if (kind === "share") {
+    // window.print() can display the report but cannot return the resulting PDF bytes for
+    // navigator.share({ files }), so do not pretend a print dialog is a share action.
+    throw new ReportPdfError("sharing-unavailable", "This browser cannot share the report PDF directly.");
   }
 
   return printInBrowser(input);
