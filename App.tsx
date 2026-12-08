@@ -183,9 +183,10 @@ const App: React.FC = () => {
                 </NavigationContainer>
               </ReportSyncProvider>
               </SubscriptionProvider>
+              {/* One update notice for the whole app, above every screen; it can be postponed. Inside AuthProvider
+                  because a dismissed announcement is remembered for the account that dismissed it. */}
+              <UpdateNotice />
             </AuthProvider>
-            {/* One update notice for the whole app, above every screen; it can be postponed. */}
-            <UpdateNotice />
             {/* The "Update required" screen: only for a mandatory update an administrator published, and only while a check says so. */}
             <MandatoryUpdateGate />
             </UpdateCheckProvider>

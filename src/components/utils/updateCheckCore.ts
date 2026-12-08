@@ -75,6 +75,8 @@ export const parseAppVersionResponse = (
   const rawTitle = readNullableString(record.title);
   const rawUpdateType = record.updateType;
   const rawAnnouncementId = readNullableString(record.announcementId);
+  const announcementId =
+    typeof rawAnnouncementId === "string" && rawAnnouncementId.length <= MAX_ANNOUNCEMENT_ID_LENGTH ? rawAnnouncementId : null;
 
   return {
     platform,
@@ -85,8 +87,9 @@ export const parseAppVersionResponse = (
     releasedAt: Number.isNaN(releasedAtTime) ? null : new Date(releasedAtTime).toISOString(),
     title: typeof rawTitle === "string" ? rawTitle.slice(0, MAX_TITLE_LENGTH) : null,
     updateType: rawUpdateType === "mandatory" || rawUpdateType === "optional" ? (rawUpdateType as AppUpdateType) : null,
-    announcementId:
-      typeof rawAnnouncementId === "string" && rawAnnouncementId.length <= MAX_ANNOUNCEMENT_ID_LENGTH ? rawAnnouncementId : null,
+    announcementId,
+    // "For everyone" needs an id: without one a dismissal could not be remembered and the popup would return forever.
+    notificationMode: record.notificationMode === "announce_to_all" && announcementId !== null ? "announce_to_all" : "update_only",
   };
 };
 
@@ -109,6 +112,7 @@ export const unavailableUpdateCheckResult = (
   title: null,
   updateType: null,
   announcementId: null,
+  notificationMode: "update_only",
   releaseNotes: null,
   releasedAt: null,
   checkedAt,
@@ -147,6 +151,7 @@ export const buildUpdateCheckResult = (input: {
     title: policy.title,
     updateType: policy.updateType,
     announcementId: policy.announcementId,
+    notificationMode: policy.notificationMode,
     releaseNotes: policy.releaseNotes,
     releasedAt: policy.releasedAt,
     checkedAt,
@@ -176,16 +181,99 @@ export const isOfficialStoreUrl = (platform: AppVersionPlatform | null, value: u
 export const hasUsableUpdateLink = (result: Pick<UpdateCheckResult, "platform" | "updateUrl">): boolean =>
   result.platform === "web" || isOfficialStoreUrl(result.platform, result.updateUrl);
 
+/** True for an administrator's announcement that is meant for everyone, up to date or not. */
+export const isAnnouncementForEveryone = (
+  result: UpdateCheckResult | null
+): result is UpdateCheckResult & { announcementId: string } =>
+  result !== null && result.notificationMode === "announce_to_all" && result.announcementId !== null;
+
 /**
- * Identifies one update notice: the same platform, latest version and kind (optional or required).
- * null when there is nothing to show: no update, or a result that is not an update answer
- * ("unavailable", "up-to-date", "no-update-info").
+ * Identifies one UPDATE notice: the same platform, latest version and kind (optional or required). An announcement for
+ * everyone adds its id, so a republished announcement is a new notice.
+ * null when there is no update: a result that is not an update answer ("unavailable", "up-to-date", "no-update-info").
  */
 export const getUpdateNoticeKey = (result: UpdateCheckResult | null): string | null => {
   if (!result || !result.updateAvailable || !result.latestVersion) return null;
   if (result.status !== "update-available" && result.status !== "update-required") return null;
-  return `${result.platform ?? "unknown"}|${result.latestVersion}|${result.mandatoryUpdate ? "required" : "available"}`;
+  const key = `${result.platform ?? "unknown"}|${result.latestVersion}|${result.mandatoryUpdate ? "required" : "available"}`;
+  return isAnnouncementForEveryone(result) ? `${key}|${result.announcementId}` : key;
 };
+
+/* ------------------------------------------------------------------------------------ announcements for everyone */
+
+/** "update": the person is offered the new version. "whats-new": they already have it and are shown the release notes. */
+export type UpdateNoticeKind = "update" | "whats-new";
+
+/** Which popup the answer calls for, if any. "whats-new" exists only for an announcement for everyone. */
+export const getNoticeKind = (result: UpdateCheckResult | null): UpdateNoticeKind | null => {
+  if (getUpdateNoticeKey(result) !== null) return "update";
+  // "up-to-date" covers a newer build too (a test build): there is nothing to download either way.
+  return isAnnouncementForEveryone(result) && result.status === "up-to-date" ? "whats-new" : null;
+};
+
+/** Identifies the popup on screen for this app session, whichever kind it is. null when there is none. */
+export const getNoticeKey = (result: UpdateCheckResult | null): string | null => {
+  const updateKey = getUpdateNoticeKey(result);
+  if (updateKey !== null) return updateKey;
+  return getNoticeKind(result) === "whats-new" && result
+    ? `${result.platform ?? "unknown"}|whats-new|${result.announcementId}`
+    : null;
+};
+
+/**
+ * What a dismissal of the popup on screen should be remembered as, across launches; null when it must not be remembered:
+ *  - "update_only" popups keep their original behaviour (hidden for this app session only);
+ *  - a REQUIRED update is never remembered. Where it cannot block (no link, offline) it can be postponed, but it returns.
+ */
+export const dismissalToRemember = (
+  result: UpdateCheckResult | null
+): { announcementId: string; kind: UpdateNoticeKind } | null => {
+  const kind = getNoticeKind(result);
+  if (kind === null || !isAnnouncementForEveryone(result) || result.mandatoryUpdate) return null;
+  return { announcementId: result.announcementId, kind };
+};
+
+/**
+ * Who is looking: an account id, null when signed out, undefined while the app does not know yet (the session is still
+ * being restored).
+ */
+export type UpdateViewer = string | null | undefined;
+
+const SIGNED_OUT_VIEWER = "device";
+const MAX_DISMISSALS = 100;
+const MAX_DISMISSAL_LENGTH = 200;
+
+const dismissalPrefix = (announcementId: string, kind: UpdateNoticeKind): string => `${announcementId}|${kind}|`;
+
+/** One stored dismissal: which announcement, which popup, and who dismissed it (an account, or the signed-out device). */
+export const dismissalRecord = (announcementId: string, kind: UpdateNoticeKind, userId: string | null): string =>
+  `${dismissalPrefix(announcementId, kind)}${userId === null ? SIGNED_OUT_VIEWER : `user:${userId}`}`;
+
+/**
+ * Whether this viewer has already dismissed that popup on this device.
+ *  - Signed in: they dismissed it, or someone did while signed out. Another account has not, and is shown it once.
+ *  - Signed out: anyone dismissed it here, so signing out never brings a dismissed popup back.
+ * Dismissing the update offer does not dismiss "what's new": after updating, the release notes are shown once.
+ */
+export const wasDismissed = (
+  records: readonly string[],
+  announcementId: string,
+  kind: UpdateNoticeKind,
+  userId: string | null
+): boolean => {
+  if (userId === null) {
+    const prefix = dismissalPrefix(announcementId, kind);
+    return records.some((record) => record.startsWith(prefix));
+  }
+  return records.includes(dismissalRecord(announcementId, kind, userId)) || records.includes(dismissalRecord(announcementId, kind, null));
+};
+
+/** The list with `record` added once, keeping the most recent entries. */
+export const addDismissal = (records: readonly string[], record: string): string[] =>
+  [...records.filter((entry) => entry !== record), record].slice(-MAX_DISMISSALS);
+
+/** The dismissals stored on the device, read defensively: anything unusable is an empty list. */
+export const parseDismissals = (raw: string | null): string[] => parseStoredList(raw, MAX_DISMISSAL_LENGTH, MAX_DISMISSALS);
 
 /**
  * Whether the app must stop at the "Update required" screen until it is updated.
@@ -226,6 +314,8 @@ export const confirmationFor = (
   options: { returnedFromStore?: boolean } = {}
 ): UpdateConfirmation | null => {
   if (!result || !isAnsweredUpdateCheck(result)) return null;
+  // For an announcement to everyone, the "what's new" card is what greets someone on launch: never a second message.
+  if (!options.returnedFromStore && isAnnouncementForEveryone(result)) return null;
   if (result.updateType !== "mandatory" || !result.announcementId || result.minimumSupportedVersion === null) return null;
   if (result.status !== "up-to-date" && result.status !== "update-available") return null;
 
@@ -237,33 +327,45 @@ export const confirmationFor = (
 
 const MAX_ACKNOWLEDGED = 20;
 
-/** The ids stored on the device, read defensively: anything that is not a list of short texts is an empty list. */
-export const parseAcknowledged = (raw: string | null): string[] => {
+/** A stored JSON list of short texts, or an empty list for anything else. */
+function parseStoredList(raw: string | null, maxLength: number, maxEntries: number): string[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= MAX_ANNOUNCEMENT_ID_LENGTH).slice(-MAX_ACKNOWLEDGED);
+    return parsed.filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= maxLength).slice(-maxEntries);
   } catch {
     return [];
   }
-};
+}
+
+/** The ids stored on the device, read defensively: anything that is not a list of short texts is an empty list. */
+export const parseAcknowledged = (raw: string | null): string[] => parseStoredList(raw, MAX_ANNOUNCEMENT_ID_LENGTH, MAX_ACKNOWLEDGED);
 
 /** The list with `id` added once, keeping the most recent entries. */
 export const addAcknowledged = (ids: readonly string[], id: string): string[] =>
   [...ids.filter((entry) => entry !== id), id].slice(-MAX_ACKNOWLEDGED);
 
 /**
- * Whether the update notice should be on screen: there is an update and this exact notice was not
- * dismissed in this app session. A newer version, or the same version becoming required, is a new
- * notice and is shown again.
+ * Whether the popup should be on screen: there is one to show and it was not dismissed in this app session. A newer
+ * version, or the same version becoming required, is a new notice and is shown again.
+ *
+ * An announcement for everyone is also remembered across launches (`history`). Until the stored dismissals AND the
+ * viewer are both known it is not shown, so a dismissed popup never flashes up while the app is still starting.
  */
 export const shouldShowUpdateNotice = (
   result: UpdateCheckResult | null,
-  dismissedKeys: ReadonlySet<string>
+  dismissedKeys: ReadonlySet<string>,
+  history: { dismissals: readonly string[] | null; userId: UpdateViewer } = { dismissals: null, userId: undefined }
 ): result is UpdateCheckResult => {
-  const key = getUpdateNoticeKey(result);
-  return key !== null && !dismissedKeys.has(key);
+  const key = getNoticeKey(result);
+  if (key === null || dismissedKeys.has(key)) return false;
+
+  const remembered = dismissalToRemember(result);
+  if (remembered === null) return true;
+  const { dismissals, userId } = history;
+  if (dismissals === null || userId === undefined) return false;
+  return !wasDismissed(dismissals, remembered.announcementId, remembered.kind, userId);
 };
 
 /** True for a result that carries the server's answer (anything except "unavailable"). */

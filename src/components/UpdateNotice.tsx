@@ -4,37 +4,76 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 
+import { useAuth } from "../context/authContext";
 import { useUpdateCheck } from "../context/updateCheckContext";
 import { openAppUpdate } from "./utils/appUpdateActions";
 import { useDirection } from "./utils/rtl";
-import { isBlockingUpdate, shouldShowUpdateNotice } from "./utils/updateCheckCore";
+import { getNoticeKind, isAnnouncementForEveryone, isBlockingUpdate, shouldShowUpdateNotice } from "./utils/updateCheckCore";
 
 /**
- * The app update notice. Mounted once (App.tsx), so there is never more than one.
+ * The app update notice. Mounted once (App.tsx, inside AuthProvider), so there is never more than one.
  *
  * A card at the bottom of the window, over whatever screen is open. Not a modal: the rest of the app
- * stays usable around it, and it cannot collide with the app's own dialogs. It appears only when the
- * check found an update, never for "unavailable", "up-to-date" or "no-update-info", and at most once
- * per app session for each version: "Later" (or a successful "Update Now") hides it until the app is
- * started again. A required update that comes only from the backend's configuration is explained more
- * firmly but can be postponed the same way. The one exception is a MANDATORY announcement an
- * administrator published: that is MandatoryUpdateGate's full screen (see isBlockingUpdate), and this
- * notice stays out of its way.
+ * stays usable around it, and it cannot collide with the app's own dialogs.
+ *
+ * Ordinarily ("update_only") it appears only when the check found an update, never for "unavailable",
+ * "up-to-date" or "no-update-info", and at most once per app session for each version: "Later" (or a
+ * successful "Update Now") hides it until the app is started again.
+ *
+ * An administrator's announcement for EVERYONE ("announce_to_all") also greets people who already have
+ * the latest version, with the release notes and "Got it" (nothing to download). People below it are
+ * offered "Download Update". "Later" and "Got it" are remembered across launches, per account (or for
+ * the device when signed out).
+ *
+ * A required update that comes only from the backend's configuration is explained more firmly but can
+ * be postponed. The one exception is a MANDATORY announcement an administrator published: that is
+ * MandatoryUpdateGate's full screen (see isBlockingUpdate), and this notice stays out of its way.
  */
 const UpdateNotice: React.FC = () => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { textAlign } = useDirection();
-  const { result, lastAttemptFailed, dismissedNoticeKeys, dismissUpdateNotice } = useUpdateCheck();
+  const { user, isHydrated } = useAuth();
+  const { result, lastAttemptFailed, dismissedNoticeKeys, dismissUpdateNotice, rememberedDismissals, closeUpdateNotice } =
+    useUpdateCheck();
   const [opening, setOpening] = React.useState(false);
 
-  if (!shouldShowUpdateNotice(result, dismissedNoticeKeys)) return null;
+  // Unknown until the stored session has been looked at; then an account id, or null when nobody is signed in.
+  const userId = isHydrated ? (user?.id ?? null) : undefined;
+
+  if (!shouldShowUpdateNotice(result, dismissedNoticeKeys, { dismissals: rememberedDismissals, userId })) return null;
   // Held by the full-screen "Update required" instead.
   if (isBlockingUpdate(result, lastAttemptFailed)) return null;
 
   const mandatory = result.mandatoryUpdate;
+  const forEveryone = isAnnouncementForEveryone(result);
 
-  const onLater = () => dismissUpdateNotice(result);
+  // "Later" and "Got it".
+  const onClose = () => closeUpdateNotice(result, userId);
+
+  // Already on the latest version: the release notes, and nothing to download.
+  if (getNoticeKind(result) === "whats-new") {
+    return (
+      <View style={[styles.host, { bottom: insets.bottom + 16 }]}>
+        <View style={styles.card} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          <Text style={[styles.eyebrow, textAlign]}>{t("appUpdateReleaseNotes")}</Text>
+          {result.title ? <Text style={[styles.title, textAlign]}>{result.title}</Text> : null}
+          {result.releaseNotes ? (
+            <ScrollView style={styles.whatsNewScroll} nestedScrollEnabled>
+              <Text style={[styles.notesText, textAlign]}>{result.releaseNotes}</Text>
+            </ScrollView>
+          ) : null}
+          <View style={styles.actions}>
+            <TouchableOpacity onPress={onClose} activeOpacity={0.85} accessibilityRole="button" style={styles.updateBtnWrapper}>
+              <LinearGradient colors={["#0F9AD1", "#2D579D"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.updateGradient}>
+                <Text style={styles.updateText}>{t("appUpdateGotIt")}</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   const onUpdateNow = async () => {
     if (opening) return;
@@ -55,6 +94,9 @@ const UpdateNotice: React.FC = () => {
         accessibilityRole="alert"
         accessibilityLiveRegion="polite"
       >
+        {forEveryone && result.title ? (
+          <Text style={[styles.eyebrow, textAlign]}>{t(mandatory ? "appUpdateRequiredTitle" : "appUpdateAvailableTitle")}</Text>
+        ) : null}
         <Text style={[styles.title, textAlign]}>
           {result.title ?? t(mandatory ? "appUpdateRequiredTitle" : "appUpdateAvailableTitle")}
         </Text>
@@ -84,7 +126,7 @@ const UpdateNotice: React.FC = () => {
 
         <View style={styles.actions}>
           <TouchableOpacity
-            onPress={onLater}
+            onPress={onClose}
             activeOpacity={0.65}
             accessibilityRole="button"
             style={styles.laterBtn}
@@ -108,7 +150,7 @@ const UpdateNotice: React.FC = () => {
               {opening ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
-                <Text style={styles.updateText}>{t("appUpdateNow")}</Text>
+                <Text style={styles.updateText}>{t(forEveryone ? "appUpdateDownload" : "appUpdateNow")}</Text>
               )}
             </LinearGradient>
           </TouchableOpacity>
@@ -147,6 +189,16 @@ const styles = StyleSheet.create({
   cardRequired: {
     borderColor: "#F0B44C",
     borderWidth: 1.5,
+  },
+  eyebrow: {
+    marginBottom: 4,
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#0B7DAA",
+  },
+  whatsNewScroll: {
+    marginTop: 8,
+    maxHeight: 180,
   },
   title: {
     fontSize: 17,

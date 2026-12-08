@@ -39,6 +39,7 @@ test("accepts the backend response", () => {
     title: null,
     updateType: null,
     announcementId: null,
+    notificationMode: "update_only",
   });
 });
 
@@ -57,6 +58,7 @@ test("null and missing fields become null", () => {
     title: null,
     updateType: null,
     announcementId: null,
+    notificationMode: "update_only",
   });
 });
 
@@ -120,6 +122,7 @@ test("builds an update-available result from the response and the evaluation", (
     title: null,
     updateType: null,
     announcementId: null,
+    notificationMode: "update_only",
     releaseNotes: "Performance improvements and bug fixes.",
     releasedAt: "2026-11-26T00:00:00.000Z",
     checkedAt: 1_000,

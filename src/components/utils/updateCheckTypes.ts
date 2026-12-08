@@ -31,12 +31,20 @@ export type AppVersionPolicy = {
   title: string | null;
   /** "mandatory" or "optional" for an announcement, null otherwise. Only a "mandatory" announcement can block the app. */
   updateType: AppUpdateType | null;
-  /** The announcement's id, when there is one. Remembers which mandatory update a person has already been thanked for. */
+  /** The announcement's id, when there is one. Remembers what a person has already dismissed or been thanked for. */
   announcementId: string | null;
+  /** Who the popup is for. Anything but an announcement with an id and "announce_to_all" is "update_only". */
+  notificationMode: AppNotificationMode;
 };
 
 /** What an administrator chose for an announcement. */
 export type AppUpdateType = "optional" | "mandatory";
+
+/**
+ * "update_only": only people below the latest version see anything (the original behaviour).
+ * "announce_to_all": people already on the latest version also see the release notes, and dismissals are remembered.
+ */
+export type AppNotificationMode = "update_only" | "announce_to_all";
 
 /** Why no update information could be produced. */
 export type UpdateCheckUnavailableReason =
@@ -111,6 +119,7 @@ export type UpdateCheckResult = {
   /** Set when the answer is an administrator's announcement. */
   updateType: AppUpdateType | null;
   announcementId: string | null;
+  notificationMode: AppNotificationMode;
   releaseNotes: string | null;
   /** ISO 8601 UTC date-time, or null. */
   releasedAt: string | null;

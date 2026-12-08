@@ -26,7 +26,8 @@ import type { UpdateCheckResult } from "./utils/updateCheckTypes";
  *    (A real update usually restarts the app; the thank-you then appears on launch, once per announcement.)
  *  - "We couldn't check": the check failed (offline, server error). The person is never locked out by that: they can Try
  *    again or Continue, and the requirement returns the next time the server answers.
- *  - The thank-you: "Thank you! You're already using the latest version of HealthAge." with Continue.
+ *  - The thank-you: "Thank you! You're already using the latest version of HealthAge." with Continue. For an
+ *    announcement to everyone it is not shown on launch: UpdateNotice's "What's new" card greets those people instead.
  *
  * Optional updates are not here at all: they stay the card in UpdateNotice, which can be postponed.
  */
