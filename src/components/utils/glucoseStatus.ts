@@ -57,11 +57,20 @@ export function classifyGlucose(
 /** The fields of a report that hold the glucose reading, the meal state and the age (the report screen's route params). */
 export type GlucoseReportFields = {
   selectedGlucoseUnit?: string | null;
+  bloodGlucoseFasting?: string | null;
+  bloodGlucosePostMeal?: string | null;
   bloodGlucose_mg?: string | null;
   bloodGlucose_mmol?: string | null;
   blood_glucose_mmol_points?: string | null;
   fasting?: boolean | null;
   age?: string | number | null;
+};
+
+export type GlucoseReportReading = {
+  measurement: "fasting" | "postMeal" | "unspecified";
+  value: string;
+  unit: GlucoseUnit;
+  status: GlucoseStatus | null;
 };
 
 /** mg/dL as entered ("95", or "95.5" if a decimal was stored), else null. */
@@ -111,4 +120,51 @@ export function glucoseStatusForReport(fields: GlucoseReportFields): GlucoseStat
   const reading = glucoseReadingFromReport(fields);
   if (reading === null) return null;
   return classifyGlucose(reading.value, reading.unit, Boolean(fields.fasting), wholeYears(fields.age));
+}
+
+/** Separate report readings retain their own meal context. Older records fall back to their one legacy reading. */
+export function glucoseReadingsForReport(fields: GlucoseReportFields & { bloodGlucose?: string | null }): GlucoseReportReading[] {
+  const unit: GlucoseUnit = fields.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL";
+  const explicitReadings = fields.bloodGlucoseFasting !== undefined || fields.bloodGlucosePostMeal !== undefined;
+  if (explicitReadings) {
+    return ([
+      ["fasting", fields.bloodGlucoseFasting],
+      ["postMeal", fields.bloodGlucosePostMeal],
+    ] as const).flatMap(([measurement, raw]) => {
+      const text = typeof raw === "string" ? raw.trim() : "";
+      const value = parseMgDl(text);
+      if (!text || value === null) return [];
+      return [{
+        measurement,
+        value: text,
+        unit,
+        status: classifyGlucose(value, unit, measurement === "fasting", wholeYears(fields.age)),
+      }];
+    });
+  }
+
+  const reading = glucoseReadingFromReport(fields);
+  if (reading === null) {
+    const legacyValue = typeof fields.bloodGlucose === "string" ? fields.bloodGlucose.trim() : "";
+    const value = parseMgDl(legacyValue);
+    if (!legacyValue || value === null) return [];
+    const measurement = typeof fields.fasting === "boolean" ? (fields.fasting ? "fasting" : "postMeal") : "unspecified";
+    return [{
+      measurement,
+      value: legacyValue,
+      unit,
+      status: classifyGlucose(value, unit, fields.fasting === true, wholeYears(fields.age)),
+    }];
+  }
+
+  const valueText = reading.unit === "mg/dL"
+    ? (typeof fields.bloodGlucose_mg === "string" ? fields.bloodGlucose_mg.trim() : String(reading.value))
+    : [fields.bloodGlucose_mmol, fields.blood_glucose_mmol_points].filter((part) => typeof part === "string" && part !== "").join(".") || String(reading.value);
+  const measurement = typeof fields.fasting === "boolean" ? (fields.fasting ? "fasting" : "postMeal") : "unspecified";
+  return [{
+    measurement,
+    value: valueText,
+    unit: reading.unit,
+    status: classifyGlucose(reading.value, reading.unit, fields.fasting === true, wholeYears(fields.age)),
+  }];
 }

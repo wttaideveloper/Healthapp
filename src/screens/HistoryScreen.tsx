@@ -729,6 +729,8 @@ const HistoryScreen: React.FC = () => {
           gender: reportDetails?.gender,
           weight: reportDetails?.weight,
           bloodGlucose: reportDetails?.bloodGlucose,
+          bloodGlucoseFasting: reportDetails?.bloodGlucoseFasting,
+          bloodGlucosePostMeal: reportDetails?.bloodGlucosePostMeal,
           bloodPressure: reportDetails?.bloodPressure,
           fasting: reportDetails?.fasting,
           bloodPressureSys: reportDetails?.bloodPressureSys,
@@ -854,13 +856,12 @@ const HistoryScreen: React.FC = () => {
                 placeholder={t("Hs_Search")}
                 placeholderTextColor={"#b2b2b2"}
                 onChangeText={setGroupListSearch}
-                style={{
-                  padding: 10,
-                  flex: 1,
-                  ...(Platform.OS === "web"
-                    ? { outlineWidth: 0, outlineStyle: "none" as const }
-                    : {}),
-                }}
+                style={[
+                  { padding: 10, flex: 1 },
+                  Platform.OS === "web"
+                    ? ({ outlineWidth: 0, outlineStyle: "none" } as any)
+                    : null,
+                ]}
               />
             </View>
           ) : (

@@ -103,6 +103,9 @@ const createInitialFormValues = () => ({
   blood_glucose_mg: "",
   blood_glucose_mmol: "",
   blood_glucose_mmol_points: "",
+  post_meal_blood_glucose_mg: "",
+  post_meal_blood_glucose_mmol: "",
+  post_meal_blood_glucose_mmol_points: "",
 });
 
 type FormField = keyof ReturnType<typeof createInitialFormValues>;
@@ -194,6 +197,42 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   // The unit the glucose value was last ENTERED in. A conversion shown after switching units is derived from it and never
   // replaces it, so mg/dL -> mmol/L -> mg/dL returns exactly what was typed (see glucoseEntryForUnit).
   const [glucoseSource, setGlucoseSource] = useRouteDraft<GlucoseUnit | null>(draftKey, "glucoseSource", null);
+  const [postMealGlucoseSource, setPostMealGlucoseSource] = useRouteDraft<GlucoseUnit | null>(draftKey, "postMealGlucoseSource", null);
+  React.useEffect(() => {
+    // Older saved drafts had one shared glucose entry. Keep it with the selected measurement when
+    // opening that draft after the independent fields were introduced.
+    if (value.post_meal_blood_glucose_mg !== undefined) return;
+    if (switchValue === "fasting") {
+      setValue((prev) => ({
+        ...prev,
+        post_meal_blood_glucose_mg: "",
+        post_meal_blood_glucose_mmol: "",
+        post_meal_blood_glucose_mmol_points: "",
+      }));
+      return;
+    }
+    setValue((prev) => ({
+      ...prev,
+      post_meal_blood_glucose_mg: prev.blood_glucose_mg ?? "",
+      post_meal_blood_glucose_mmol: prev.blood_glucose_mmol ?? "",
+      post_meal_blood_glucose_mmol_points: prev.blood_glucose_mmol_points ?? "",
+      blood_glucose_mg: "",
+      blood_glucose_mmol: "",
+      blood_glucose_mmol_points: "",
+    }));
+  }, [value, switchValue, setValue]);
+  const activeGlucoseFields = switchValue === "fasting"
+    ? { mg: "blood_glucose_mg", mmolWhole: "blood_glucose_mmol", mmolPoint: "blood_glucose_mmol_points" } as const
+    : { mg: "post_meal_blood_glucose_mg", mmolWhole: "post_meal_blood_glucose_mmol", mmolPoint: "post_meal_blood_glucose_mmol_points" } as const;
+  const activeGlucoseEntry = {
+    mg: value[activeGlucoseFields.mg],
+    mmolWhole: value[activeGlucoseFields.mmolWhole],
+    mmolPoint: value[activeGlucoseFields.mmolPoint],
+  };
+  const activeGlucoseSource = switchValue === "fasting" ? glucoseSource : postMealGlucoseSource;
+  const setActiveGlucoseSource = (source: GlucoseUnit | null) => {
+    (switchValue === "fasting" ? setGlucoseSource : setPostMealGlucoseSource)(source);
+  };
   // The same for height, weight and waist: the unit each was last ENTERED in (typed or chosen on a wheel). The other unit is
   // shown as a conversion of it (see heightEntryForUnit) and is never treated as an entry itself.
   const [heightSource, setHeightSource] = useRouteDraft<HeightUnit | null>(draftKey, "heightSource", null);
@@ -218,6 +257,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
         setStep(1);
         setSelectedAge("");
         setGlucoseSource(null);
+        setPostMealGlucoseSource(null);
         setHeightSource(null);
         setWeightSource(null);
         setWaistSource(null);
@@ -282,6 +322,29 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     const { feet: heightFt, inches: heightIn } = isImperialHeight
       ? feetInchesFromHeightValue(prefill.heightValue || "")
       : { feet: "", inches: "" };
+    const resumeGlucoseUnit: GlucoseUnit = prefill.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL";
+    const legacyGlucoseFields = prefill.fasting === false
+      ? { mg: "", mmolWhole: "", mmolPoint: "" }
+      : {
+          mg: prefill.bloodGlucose_mg ?? "",
+          mmolWhole: prefill.bloodGlucose_mmol ?? "",
+          mmolPoint: prefill.blood_glucose_mmol_points ?? "",
+        };
+    const legacyPostMealFields = prefill.fasting === false
+      ? {
+          mg: prefill.bloodGlucose_mg ?? "",
+          mmolWhole: prefill.bloodGlucose_mmol ?? "",
+          mmolPoint: prefill.blood_glucose_mmol_points ?? "",
+        }
+      : { mg: "", mmolWhole: "", mmolPoint: "" };
+    const glucoseFieldsForResume = (raw: string | undefined, fallback: { mg: string; mmolWhole: string; mmolPoint: string }) => {
+      if (raw === undefined) return fallback;
+      if (resumeGlucoseUnit === "mg/dL") return { mg: raw, mmolWhole: "", mmolPoint: "" };
+      const [mmolWhole, mmolPoint = ""] = raw.split(".");
+      return { mg: "", mmolWhole, mmolPoint };
+    };
+    const fastingGlucose = glucoseFieldsForResume(prefill.bloodGlucoseFasting, legacyGlucoseFields);
+    const postMealGlucose = glucoseFieldsForResume(prefill.bloodGlucosePostMeal, legacyPostMealFields);
 
     setValue((prev) => ({
       ...prev,
@@ -295,11 +358,12 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
       weight_Kg: !isImperialWeight ? prefill.weightValue ?? "" : "",
       blood_pressure_sys: prefill.bloodPressureSys ?? prev.blood_pressure_sys,
       blood_pressure_dia: prefill.bloodPressureDia ?? prev.blood_pressure_dia,
-      blood_glucose_mg: prefill.bloodGlucose_mg ?? prev.blood_glucose_mg,
-      blood_glucose_mmol:
-        prefill.bloodGlucose_mmol ?? prev.blood_glucose_mmol,
-      blood_glucose_mmol_points:
-        prefill.blood_glucose_mmol_points ?? prev.blood_glucose_mmol_points,
+      blood_glucose_mg: fastingGlucose.mg,
+      blood_glucose_mmol: fastingGlucose.mmolWhole,
+      blood_glucose_mmol_points: fastingGlucose.mmolPoint,
+      post_meal_blood_glucose_mg: postMealGlucose.mg,
+      post_meal_blood_glucose_mmol: postMealGlucose.mmolWhole,
+      post_meal_blood_glucose_mmol_points: postMealGlucose.mmolPoint,
       ...restoreWaistCircumference(prev, prefill),
     }));
 
@@ -309,7 +373,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     if (prefill.selectedWaistUnit) setSelectedWaistUnit(prefill.selectedWaistUnit);
     if (prefill.selectedGlucoseUnit) setSelectedGlucoseUnit(prefill.selectedGlucoseUnit);
     // What comes back is what was entered, in the unit that was selected when the form was left.
-    setGlucoseSource(prefill.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL");
+    const resumedGlucoseSource: GlucoseUnit = prefill.selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL";
+    setGlucoseSource(fastingGlucose.mg || fastingGlucose.mmolWhole || fastingGlucose.mmolPoint ? resumedGlucoseSource : null);
+    setPostMealGlucoseSource(postMealGlucose.mg || postMealGlucose.mmolWhole || postMealGlucose.mmolPoint ? resumedGlucoseSource : null);
     setHeightSource(isImperialHeight ? "ft in" : "cm");
     setWeightSource(isImperialWeight ? "Lb" : "Kg");
     setWaistSource(prefill.selectedWaistUnit === "cm" ? "cm" : "In");
@@ -418,11 +484,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     }
 
     if (targetStep === 8) {
-      return validateGlucose(selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL", {
-        mg: value.blood_glucose_mg,
-        mmolWhole: value.blood_glucose_mmol,
-        mmolPoint: value.blood_glucose_mmol_points,
-      });
+      return validateGlucose(selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL", activeGlucoseEntry);
     }
 
     return null;
@@ -453,23 +515,38 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
     const target: GlucoseUnit = unit === "mmol/L" ? "mmol/L" : "mg/dL";
     if (target === selectedGlucoseUnit) return;
 
-    const activeHasValue =
-      selectedGlucoseUnit === "mmol/L" ? Boolean(value.blood_glucose_mmol) : Boolean(value.blood_glucose_mg);
-    const source: GlucoseUnit | null =
-      glucoseSource ?? (activeHasValue ? (selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL") : null);
-
-    const next = glucoseEntryForUnit(
-      target,
-      { mg: value.blood_glucose_mg, mmolWhole: value.blood_glucose_mmol, mmolPoint: value.blood_glucose_mmol_points },
-      source
-    );
+    const currentUnit: GlucoseUnit = selectedGlucoseUnit === "mmol/L" ? "mmol/L" : "mg/dL";
+    const fastingEntry = {
+      mg: value.blood_glucose_mg,
+      mmolWhole: value.blood_glucose_mmol,
+      mmolPoint: value.blood_glucose_mmol_points,
+    };
+    const postMealEntry = {
+      mg: value.post_meal_blood_glucose_mg,
+      mmolWhole: value.post_meal_blood_glucose_mmol,
+      mmolPoint: value.post_meal_blood_glucose_mmol_points,
+    };
+    const convertEntry = (entry: typeof fastingEntry, source: GlucoseUnit | null) => {
+      const hasValue = Boolean(entry.mg || entry.mmolWhole || entry.mmolPoint);
+      const resolvedSource = source ?? (hasValue ? currentUnit : null);
+      return {
+        source: resolvedSource,
+        entry: glucoseEntryForUnit(target, entry, resolvedSource),
+      };
+    };
+    const fasting = convertEntry(fastingEntry, glucoseSource);
+    const postMeal = convertEntry(postMealEntry, postMealGlucoseSource);
     setValue((prev) => ({
       ...prev,
-      blood_glucose_mg: next.mg,
-      blood_glucose_mmol: next.mmolWhole,
-      blood_glucose_mmol_points: next.mmolPoint,
+      blood_glucose_mg: fasting.entry.mg,
+      blood_glucose_mmol: fasting.entry.mmolWhole,
+      blood_glucose_mmol_points: fasting.entry.mmolPoint,
+      post_meal_blood_glucose_mg: postMeal.entry.mg,
+      post_meal_blood_glucose_mmol: postMeal.entry.mmolWhole,
+      post_meal_blood_glucose_mmol_points: postMeal.entry.mmolPoint,
     }));
-    if (glucoseSource === null && source !== null) setGlucoseSource(source);
+    if (glucoseSource === null && fasting.source !== null) setGlucoseSource(fasting.source);
+    if (postMealGlucoseSource === null && postMeal.source !== null) setPostMealGlucoseSource(postMeal.source);
     setSelectedGlucoseUnit(target);
     if (stepError) setStepError(null);
   };
@@ -1772,17 +1849,14 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       }}
                     >
                       <TextInput
-                        value={value.blood_glucose_mg}
+                        value={activeGlucoseEntry.mg}
                         placeholder={"mg/dL"}
                         keyboardType="numeric"
                         placeholderTextColor={"#b2b2b2"}
                         onChangeText={(val) => {
                           const reading = sanitizeWholeNumber(val, GLUCOSE_MG_DL_MAX_DIGITS);
-                          setValue((prev) => ({
-                            ...prev,
-                            blood_glucose_mg: reading,
-                          }));
-                          setGlucoseSource("mg/dL");
+                          setValue((prev) => ({ ...prev, [activeGlucoseFields.mg]: reading }));
+                          setActiveGlucoseSource("mg/dL");
                           refreshPickerIfValid(reading, bloodGlucoseMgOptions);
                           if (stepError) setStepError(null);
                         }}
@@ -1808,17 +1882,14 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       }}
                     >
                       <TextInput
-                        value={value.blood_glucose_mmol}
+                        value={activeGlucoseEntry.mmolWhole}
                         placeholder={"mmol"}
                         placeholderTextColor={"#b2b2b2"}
                         keyboardType="numeric" // Ensures only number keyboard
                         onChangeText={(val) => {
                           const whole = sanitizeWholeNumber(val, GLUCOSE_MMOL_WHOLE_MAX_DIGITS);
-                          setValue((prev) => ({
-                            ...prev,
-                            blood_glucose_mmol: whole,
-                          }));
-                          setGlucoseSource("mmol/L");
+                          setValue((prev) => ({ ...prev, [activeGlucoseFields.mmolWhole]: whole }));
+                          setActiveGlucoseSource("mmol/L");
                           refreshPickerIfValid(whole, bloodGlucoseMmolOptions);
                           if (stepError) setStepError(null);
                         }}
@@ -1834,7 +1905,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       }}
                     >
                       <TextInput
-                        value={value.blood_glucose_mmol_points}
+                        value={activeGlucoseEntry.mmolPoint}
                         placeholder={"point"}
                         placeholderTextColor={"#b2b2b2"}
                         keyboardType="numeric" // Ensures only number keyboard
@@ -1842,11 +1913,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         onChangeText={(val) => {
                           // Allows only a single digit (0-9)
                           const point = sanitizeSingleDigit(val);
-                          setValue((prev) => ({
-                            ...prev,
-                            blood_glucose_mmol_points: point,
-                          }));
-                          setGlucoseSource("mmol/L");
+                          setValue((prev) => ({ ...prev, [activeGlucoseFields.mmolPoint]: point }));
+                          setActiveGlucoseSource("mmol/L");
                           refreshPickerIfValid(point, bloodGlucoseMmolPointsOptions);
                           if (stepError) setStepError(null);
                         }}
@@ -1869,10 +1937,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             placeHolder="Blood glucose level"
             value={
               selectedGlucoseUnit == "mg/dL"
-                ? value.blood_glucose_mg
-                : value.blood_glucose_mmol +
-                  (value.blood_glucose_mmol ? ` . ` : "") +
-                  value.blood_glucose_mmol_points
+                ? activeGlucoseEntry.mg
+                : activeGlucoseEntry.mmolWhole +
+                  (activeGlucoseEntry.mmolWhole ? ` . ` : "") +
+                  activeGlucoseEntry.mmolPoint
             }
             // onChangeText={(val) => setValue((prev) => ({ ...prev, name: val }))}
           ></CustomInput> */}
@@ -1886,16 +1954,16 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
             <>
               <MeasurementWheel
                 key={`glucose-picker-${selectedGlucoseUnit}-${pickerRefreshKey}`}
-                value={selectedGlucoseUnit == "mg/dL" ? value.blood_glucose_mg : value.blood_glucose_mmol}
+                value={selectedGlucoseUnit == "mg/dL" ? activeGlucoseEntry.mg : activeGlucoseEntry.mmolWhole}
                 width={selectedGlucoseUnit == "mg/dL" ? "100%" : "50%"}
                 height={300}
                 initialSelectedIndex={
                   selectedGlucoseUnit == "mg/dL"
-                    ? value.blood_glucose_mg && bloodGlucoseMgOptions.includes(value.blood_glucose_mg)
-                      ? bloodGlucoseMgOptions.indexOf(value.blood_glucose_mg)
+                    ? activeGlucoseEntry.mg && bloodGlucoseMgOptions.includes(activeGlucoseEntry.mg)
+                      ? bloodGlucoseMgOptions.indexOf(activeGlucoseEntry.mg)
                       : bloodGlucoseMgOptions.indexOf("100")
-                    : value.blood_glucose_mmol && bloodGlucoseMmolOptions.includes(value.blood_glucose_mmol)
-                      ? bloodGlucoseMmolOptions.indexOf(value.blood_glucose_mmol)
+                    : activeGlucoseEntry.mmolWhole && bloodGlucoseMmolOptions.includes(activeGlucoseEntry.mmolWhole)
+                      ? bloodGlucoseMmolOptions.indexOf(activeGlucoseEntry.mmolWhole)
                       : bloodGlucoseMmolOptions.indexOf("5")
                 }
                 items={
@@ -1909,9 +1977,9 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   // replace a typed reading the wheel cannot show.
                   const isMg = selectedGlucoseUnit == "mg/dL";
                   const accepted = isMg
-                    ? writeWheelEntry("blood_glucose_mg", item.label, bloodGlucoseMgOptions, "100")
-                    : writeWheelEntry("blood_glucose_mmol", item.label, bloodGlucoseMmolOptions, "5");
-                  if (accepted) setGlucoseSource(isMg ? "mg/dL" : "mmol/L");
+                    ? writeWheelEntry(activeGlucoseFields.mg, item.label, bloodGlucoseMgOptions, "100")
+                    : writeWheelEntry(activeGlucoseFields.mmolWhole, item.label, bloodGlucoseMmolOptions, "5");
+                  if (accepted) setActiveGlucoseSource(isMg ? "mg/dL" : "mmol/L");
                 }}
                 renderItem={(props) => {
                   return (
@@ -1920,8 +1988,8 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                         backgroundColor:
                           props.label ==
                             (selectedGlucoseUnit == "mg/dL"
-                              ? value.blood_glucose_mg
-                              : value.blood_glucose_mmol)
+                              ? activeGlucoseEntry.mg
+                              : activeGlucoseEntry.mmolWhole)
                             ? "#f4f6f9"
                             : "#ffffff",
                         width: "100%",
@@ -1952,13 +2020,13 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   ></Font>
                   <MeasurementWheel
                     key={`glucosemmolPoints-picker-${selectedGlucoseUnit}-${pickerRefreshKey}`}
-                    value={value.blood_glucose_mmol_points}
+                    value={activeGlucoseEntry.mmolPoint}
                     width={"50%"}
                     height={300}
                     initialSelectedIndex={
-                      value.blood_glucose_mmol_points &&
-                        bloodGlucoseMmolPointsOptions.includes(value.blood_glucose_mmol_points)
-                        ? bloodGlucoseMmolPointsOptions.indexOf(value.blood_glucose_mmol_points)
+                      activeGlucoseEntry.mmolPoint &&
+                        bloodGlucoseMmolPointsOptions.includes(activeGlucoseEntry.mmolPoint)
+                        ? bloodGlucoseMmolPointsOptions.indexOf(activeGlucoseEntry.mmolPoint)
                         : 4
                     }
                     items={bloodGlucoseMmolPointsOptions.map((age) => ({
@@ -1967,14 +2035,14 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                     }))}
                     onChange={({ item }) => {
                       // The decimal digit only: the whole-number wheel keeps whatever it holds, including nothing.
-                      if (writeWheelEntry("blood_glucose_mmol_points", item.label, bloodGlucoseMmolPointsOptions, "4")) setGlucoseSource("mmol/L");
+                      if (writeWheelEntry(activeGlucoseFields.mmolPoint, item.label, bloodGlucoseMmolPointsOptions, "4")) setActiveGlucoseSource("mmol/L");
                     }}
                     renderItem={(props) => {
                       return (
                         <View
                           style={{
                             backgroundColor:
-                              props.label == value.blood_glucose_mmol_points
+                              props.label == activeGlucoseEntry.mmolPoint
                                 ? "#f4f6f9"
                                 : "#ffffff",
                             width: "100%",
@@ -2325,14 +2393,22 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                       : normalizeMeasurement(value.weight_Kg) + " kg",
                   bloodGlucose:
                     selectedGlucoseUnit == "mg/dL"
+                      ? activeGlucoseEntry.mg
+                      : activeGlucoseEntry.mmolWhole + "." + activeGlucoseEntry.mmolPoint,
+                  bloodGlucoseFasting:
+                    selectedGlucoseUnit == "mg/dL"
                       ? value.blood_glucose_mg
-                      : value.blood_glucose_mmol + "." + value.blood_glucose_mmol_points,
+                      : [value.blood_glucose_mmol, value.blood_glucose_mmol_points].filter(Boolean).join("."),
+                  bloodGlucosePostMeal:
+                    selectedGlucoseUnit == "mg/dL"
+                      ? value.post_meal_blood_glucose_mg
+                      : [value.post_meal_blood_glucose_mmol, value.post_meal_blood_glucose_mmol_points].filter(Boolean).join("."),
                   bloodPressure: value.blood_pressure_sys + "/" + value.blood_pressure_dia,
                   bloodPressureSys: value.blood_pressure_sys,
                   bloodPressureDia: value.blood_pressure_dia,
-                  bloodGlucose_mg: value.blood_glucose_mg ? value.blood_glucose_mg : "",
-                  bloodGlucose_mmol: value.blood_glucose_mmol,
-                  blood_glucose_mmol_points: value.blood_glucose_mmol_points,
+                  bloodGlucose_mg: activeGlucoseEntry.mg ? activeGlucoseEntry.mg : "",
+                  bloodGlucose_mmol: activeGlucoseEntry.mmolWhole,
+                  blood_glucose_mmol_points: activeGlucoseEntry.mmolPoint,
                   selectedGlucoseUnit: selectedGlucoseUnit,
                   // The unit goes last: after a resume `value` also holds a unit, which is stale once the switch is used.
                   ...waistCircumferenceResumeFields({

@@ -641,6 +641,8 @@ const [isModalVisible, setModalVisible] = React.useState(false);
                           gender: reportDetails.gender,
                           weight: reportDetails.weight,
                           bloodGlucose: reportDetails.bloodGlucose,
+                          bloodGlucoseFasting: reportDetails?.bloodGlucoseFasting,
+                          bloodGlucosePostMeal: reportDetails?.bloodGlucosePostMeal,
                           bloodPressure: reportDetails.bloodPressure,
                           fasting: reportDetails.fasting,
                           bloodPressureSys: reportDetails?.bloodPressureSys,

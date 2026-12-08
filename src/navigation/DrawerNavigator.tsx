@@ -65,6 +65,8 @@ export type QuestionsScreenParams = {
   gender?: string;
   weight?: string;
   bloodGlucose?: string;
+  bloodGlucoseFasting?: string;
+  bloodGlucosePostMeal?: string;
   bloodPressure?: string;
   fasting?: boolean;
   selectedHeightUnit: string;
@@ -98,6 +100,8 @@ export type InterestScreenParams = {
     heightValue: string;
     weightValue: string;
     bloodGlucose?: string;
+    bloodGlucoseFasting?: string;
+    bloodGlucosePostMeal?: string;
     bloodPressure?: string;
     fasting?: boolean;
     bloodPressureSys: string;
@@ -143,6 +147,8 @@ export type DrawerParamList = {
           bloodGlucose_mg?: string;
           bloodGlucose_mmol?: string;
           blood_glucose_mmol_points?: string;
+          bloodGlucoseFasting?: string;
+          bloodGlucosePostMeal?: string;
           waist_Circumference_In?: string;
           waist_Circumference_In_points?: string;
           waist_Circumference_Cm?: string;
@@ -182,6 +188,8 @@ export type DrawerParamList = {
       heightValue: string;
       weightValue: string;
       bloodGlucose?: string;
+      bloodGlucoseFasting?: string;
+      bloodGlucosePostMeal?: string;
       bloodPressure?: string;
       fasting?: boolean;
       healthAge?: any;
@@ -228,6 +236,8 @@ export type StackParamList = {
           bloodGlucose_mg?: string;
           bloodGlucose_mmol?: string;
           blood_glucose_mmol_points?: string;
+          bloodGlucoseFasting?: string;
+          bloodGlucosePostMeal?: string;
           waist_Circumference_In?: string;
           waist_Circumference_In_points?: string;
           waist_Circumference_Cm?: string;
@@ -264,6 +274,8 @@ export type StackParamList = {
       heightValue: string;
       weightValue: string;
       bloodGlucose: string;
+      bloodGlucoseFasting?: string;
+      bloodGlucosePostMeal?: string;
       bloodPressure: string;
       fasting: boolean;
       healthAge?: any;

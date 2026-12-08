@@ -12,6 +12,8 @@ export type InterestResumeParams = {
     heightValue: string;
     weightValue: string;
     bloodGlucose?: string;
+    bloodGlucoseFasting?: string;
+    bloodGlucosePostMeal?: string;
     bloodPressure?: string;
     fasting?: boolean;
     bloodPressureSys: string;
@@ -64,6 +66,8 @@ export const buildInterestResumeParams = (
       heightValue: String(data.heightValue),
       weightValue: String(data.weightValue),
       bloodGlucose: typeof data.bloodGlucose === "string" ? data.bloodGlucose : "",
+      bloodGlucoseFasting: optionalString(data.bloodGlucoseFasting),
+      bloodGlucosePostMeal: optionalString(data.bloodGlucosePostMeal),
       bloodPressure: typeof data.bloodPressure === "string" ? data.bloodPressure : "",
       fasting: Boolean(data.fasting),
       bloodPressureSys: typeof data.bloodPressureSys === "string" ? data.bloodPressureSys : "",

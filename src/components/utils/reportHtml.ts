@@ -58,7 +58,12 @@ export type ReportHtmlInput = {
   logoDataUrl?: string | null;
   labels: ReportHtmlLabels;
   person: { name: string; gender: string; age: string; height: string; weight: string };
-  measurements: { bloodPressure: string; bloodGlucose: string; bmi: string };
+  measurements: {
+    bloodPressure: string;
+    bloodGlucose: string;
+    bmi: string;
+    glucoseReadings?: Array<{ label: string; value: string }>;
+  };
   summary: { actualAge: string; healthAge: string; potentialAge: string };
   dateText?: string | null;
   recommendations: Array<{ title: string; description: string; sourceUrl: string }>;
@@ -343,6 +348,7 @@ const screenCss = (): string => {
       ${root} .facts { gap: 10px 12px; margin-top: 10px; }
       ${root} .fact { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 3px; font-size: 13px; }
       ${root} .fact-value { min-height: 30px; padding: 5px 8px; font-size: 14px; }
+      ${root} .fact-value.glucose-values { align-items: flex-start; flex-direction: column; gap: 3px; }
       ${root} .age-grid { gap: 10px; margin-top: 12px; }
       ${root} .age-item { flex-direction: column; align-items: stretch; justify-content: flex-end; text-align: center; gap: 4px; }
       ${root} .age-label { flex: 0 0 auto; font-size: 13px; }
@@ -415,6 +421,7 @@ const pageCss = (variant: ReportHtmlVariant, paper: ReportPaper, language: strin
     .fact { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; gap: 3pt; font-size: ${pt(type.fact)}; line-height: ${line(1.18)}; }
     .fact-label { min-width: 0; font-weight: 600; }
     .fact-value { min-width: 0; min-height: ${pt(type.fact * 2)}; padding: 2pt 4pt; display: flex; align-items: center; background: #e0eaf8; }
+    .fact-value.glucose-values { align-items: flex-start; flex-direction: column; gap: 2pt; }
     .age-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8pt; margin-top: ${gap(6)}; }
     .age-item { min-width: 0; display: flex; align-items: center; gap: 5pt; }
     .age-label { flex: 1 1 0; min-width: 0; font-size: ${pt(type.ageLabel)}; font-weight: 600; line-height: ${line(1.2)}; }
@@ -475,6 +482,9 @@ export function buildReportHtml(input: ReportHtmlInput): string {
   const isolated = (value: string) => `<bdi>${escapeHtml(value)}</bdi>`;
   const fact = (label: string, value: string) =>
     `<div class="fact"><span class="fact-label">${escapeHtml(label)}</span><span class="fact-value">${isolated(value)}</span></div>`;
+  const glucoseFact = input.measurements.glucoseReadings?.length
+    ? `<div class="fact"><span class="fact-label">${escapeHtml(labels.bloodGlucose)}</span><span class="fact-value glucose-values">${input.measurements.glucoseReadings.map((reading) => `<span class="glucose-reading">${isolated(`${reading.label}: ${reading.value}`)}</span>`).join("")}</span></div>`
+    : fact(labels.bloodGlucose, input.measurements.bloodGlucose);
   const ages = [
     [labels.currentAge, summary.actualAge, ""],
     [labels.potentialAge, summary.potentialAge, ""],
@@ -524,7 +534,7 @@ export function buildReportHtml(input: ReportHtmlInput): string {
   <section class="customized">
     <div class="customized-title">${escapeHtml(labels.customizedFor)}</div>
     <div class="person-name">${isolated(person.name)}</div>
-    <div class="facts">${fact(labels.gender, person.gender)}${fact(labels.age, person.age)}${fact(labels.height, person.height)}${fact(labels.weight, person.weight)}${fact(labels.bloodPressure, measurements.bloodPressure)}${fact(labels.bloodGlucose, measurements.bloodGlucose)}${fact(labels.bmi, measurements.bmi)}</div>
+    <div class="facts">${fact(labels.gender, person.gender)}${fact(labels.age, person.age)}${fact(labels.height, person.height)}${fact(labels.weight, person.weight)}${fact(labels.bloodPressure, measurements.bloodPressure)}${glucoseFact}${fact(labels.bmi, measurements.bmi)}</div>
     <div class="age-grid">${ages.map(([label, value, cls]) => `<div class="age-item${cls}"><span class="age-label">${escapeHtml(label)}</span><strong class="age-value">${isolated(value)}</strong></div>`).join("")}</div>
   </section>
   <div class="spacer spacer-small"></div>

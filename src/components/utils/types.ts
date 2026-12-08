@@ -54,6 +54,9 @@ export interface HealthMetrics {
   gender: string;
   weight: string;
   bloodGlucose: string;
+  /** Current records may store both readings in selectedGlucoseUnit; absent on historical records. */
+  bloodGlucoseFasting?: string;
+  bloodGlucosePostMeal?: string;
   bloodPressure: string;
   fasting: boolean;
   bloodPressureSys: string;

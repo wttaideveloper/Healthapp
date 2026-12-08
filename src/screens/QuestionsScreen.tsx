@@ -279,6 +279,8 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
           gender: route?.params?.gender,
           weight: route?.params?.weight,
           bloodGlucose: route?.params?.bloodGlucose,
+          bloodGlucoseFasting: route?.params?.bloodGlucoseFasting,
+          bloodGlucosePostMeal: route?.params?.bloodGlucosePostMeal,
           bloodPressure: route?.params?.bloodPressure,
           fasting: route?.params?.fasting,
           bloodPressureSys: route?.params?.bloodPressureSys,
@@ -329,6 +331,8 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
           bloodGlucose_mg: route.params?.bloodGlucose_mg,
           bloodGlucose_mmol: route.params?.bloodGlucose_mmol,
           blood_glucose_mmol_points: route.params?.blood_glucose_mmol_points,
+          bloodGlucoseFasting: route.params?.bloodGlucoseFasting,
+          bloodGlucosePostMeal: route.params?.bloodGlucosePostMeal,
         },
       },
       { pop: true }

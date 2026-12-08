@@ -25,7 +25,7 @@ import { useAuth } from "../context/authContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTranslation } from "react-i18next";
 import { calculateBMIValues } from "../components/utils/BmiCalculation";
-import { glucoseStatusForReport } from "../components/utils/glucoseStatus";
+import { glucoseReadingsForReport } from "../components/utils/glucoseStatus";
 import { CommonActions, useFocusEffect } from "@react-navigation/native";
 import { previousRouteName, REPORT_RETURN_ROUTES } from "../components/utils/navigationBack";
 import { confirmDialog, notify } from "../components/utils/notify";
@@ -235,8 +235,17 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const userAge = reportData.age || "NA";
   const userHeight = reportData.height || "NA";
   const userWeight = reportData.weight || "NA";
-  const fasting = reportData.fasting || "NA";
-  const bloodGlucose = reportData.bloodGlucose || "NA";
+  const glucoseReadings = glucoseReadingsForReport(reportData);
+  const glucoseDisplayLines = glucoseReadings.length
+    ? glucoseReadings.map((reading) => {
+        const label = reading.measurement === "fasting"
+          ? t("fasting")
+          : reading.measurement === "postMeal"
+            ? t("postMeal")
+            : t("BloodGlucose");
+        return `${label}: ${reading.value} ${reading.unit}`;
+      })
+    : ["NA"];
   const bloodPressure = reportData.bloodPressure || "NA";
   // One BMI for the whole report (the box on screen and the PDF), from the decimal weight and height as entered: 68.5 kg is
   // 68.5, not 68. It is rounded to one decimal only here, for display; "NA" when there is no usable height and weight.
@@ -273,23 +282,20 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     : "normal";
   // The glucose reading keeps its decimals (3.9 mmol/L is 70.2 mg/dL, not 3 mmol/L); see utils/glucoseStatus.ts. null means the
   // report holds no usable reading, which gets no glucose recommendation (it is not treated as normal, low or high).
-  const bloodGlucoseStatus = glucoseStatusForReport(reportData);
-  const glucoseNeedsAttention = bloodGlucoseStatus === "low" || bloodGlucoseStatus === "high";
+  const glucoseRecommendations = glucoseReadings
+    .filter((reading) => reading.status === "low" || reading.status === "high")
+    .map((reading) => ({
+      id: 13,
+      title: `${reading.measurement === "fasting" ? t("fasting") : reading.measurement === "postMeal" ? t("postMeal") : t("BloodGlucose")}: ${t("maintainBloodGlucose")}`,
+      description: reading.status === "low" ? "maintainLowBloodGlucoseDesc" : "maintainHighBloodGlucoseDesc",
+      citations_link: REPORT_SOURCE_BY_TOPIC.bloodGlucose,
+    }));
+  const glucoseNeedsAttention = glucoseRecommendations.length > 0;
 
   // Diagnostic: status values only, no health measurements
-  // bloodPressureStatus and bloodGlucoseStatus are "low"/"normal"/"high" — not PII
+  // bloodPressureStatus and each glucose status are "low"/"normal"/"high" — not PII
 
   const bloodRelatedRecommendations = [
-    {
-      id: 13,
-      title: "maintainBloodGlucose",
-      description:
-        bloodGlucoseStatus == "low"
-          ? "maintainLowBloodGlucoseDesc"
-          : "maintainHighBloodGlucoseDesc",
-      citations_link: REPORT_SOURCE_BY_TOPIC.bloodGlucose
-
-    },
     {
       id: 14,
       title: "maintainBloodPressure",
@@ -315,13 +321,12 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   //   recommendations.push(bloodRelatedRecommendations.find(rec => rec.id === 13));
   // }
   if (bloodPressureStatus !== "normal" && glucoseNeedsAttention) {
-    recommendations.unshift(...bloodRelatedRecommendations);
+    recommendations.unshift(...glucoseRecommendations, ...bloodRelatedRecommendations);
   } else if (bloodPressureStatus !== "normal") {
     const bpRec = bloodRelatedRecommendations.find((rec) => rec.id === 14);
     if (bpRec) recommendations.unshift(bpRec);
   } else if (glucoseNeedsAttention) {
-    const glucoseRec = bloodRelatedRecommendations.find((rec) => rec.id === 13);
-    if (glucoseRec) recommendations.unshift(glucoseRec);
+    recommendations.unshift(...glucoseRecommendations);
   }
 
   // Recommendations count only: do not log recommendation content (health information)
@@ -383,7 +388,11 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       },
       measurements: {
         bloodPressure: String(bloodPressure),
-        bloodGlucose: String(bloodGlucose),
+        bloodGlucose: glucoseDisplayLines.join("\n"),
+        glucoseReadings: glucoseReadings.map((reading, index) => ({
+          label: glucoseDisplayLines[index].split(":", 1)[0] ?? t("BloodGlucose"),
+          value: `${reading.value} ${reading.unit}`,
+        })),
         bmi: bmiText,
       },
       summary: {
@@ -607,10 +616,13 @@ const ReportScreen: React.FC<ReportScreenProps> = ({ navigation, route }) => {
             ></Font>
           </View>
           <View style={[styles.ageBox, styles.healthAgeBox]}>
-            <Font
-              text={bloodGlucose}
-              style={{ fontSize: 20, color: "#194959" }}
-            ></Font>
+            {glucoseDisplayLines.map((line, index) => (
+              <Font
+                key={`glucose-reading-${index}`}
+                text={line}
+                style={{ fontSize: glucoseDisplayLines.length > 1 ? 12 : 20, color: "#194959", writingDirection: "ltr" }}
+              />
+            ))}
             <Font
               text={"BloodGlucose"}
               style={{ fontSize: 12, color: "#194959" }}
