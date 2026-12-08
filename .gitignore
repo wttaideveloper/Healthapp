@@ -7,6 +7,9 @@ dist/
 web-build/
 expo-env.d.ts
 release/
+# Packaged desktop builds, in whatever folder they were written to. They are far over GitHub's 100 MB file limit.
+/release*/
+*.zip
 
 # Native
 *.orig.*

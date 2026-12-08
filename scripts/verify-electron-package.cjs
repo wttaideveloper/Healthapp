@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 const asar = require("@electron/asar");
 
@@ -27,6 +28,17 @@ assert.ok(
   !normalizedEntries.some((entry) => /^node_modules\/(expo|react-native)\//.test(entry)),
   "app.asar unexpectedly contains root Expo or React Native dependencies"
 );
+
+// Every file of the web build must be packaged. electron-builder silently drops folders named "node_modules", and Expo puts
+// the icon fonts and navigation images in dist/assets/node_modules/: without them the app shows empty boxes instead of icons.
+const distDirectory = path.resolve(__dirname, "..", "dist");
+const packaged = new Set(normalizedEntries);
+const notPackaged = fs
+  .readdirSync(distDirectory, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => `dist/${path.relative(distDirectory, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/")}`)
+  .filter((file) => !packaged.has(file));
+assert.equal(notPackaged.length, 0, `app.asar is missing ${notPackaged.length} web build file(s), for example ${notPackaged.slice(0, 3).join(", ")}`);
 
 // Resolve from the packaged main-process module path using Electron's ASAR-aware Node runtime.
 const resolveCheck = [

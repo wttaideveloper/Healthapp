@@ -107,7 +107,8 @@
       "!node_modules/**/*",
       "node_modules/pdf-lib/**/*",
       "node_modules/@pdf-lib/**/*",
-      "node_modules/pako/**/*"
+      "node_modules/pako/**/*",
+      "dist/assets/node_modules/**/*"
     ],
     "npmRebuild": false,
     "nodeGypRebuild": false,
