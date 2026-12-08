@@ -7,7 +7,6 @@ import {
   BackHandler,
   TouchableOpacity,
   Text,
-  ScrollView,
 } from "react-native";
 import Font from "../components/CustomisedFont";
 import { icons } from "../components/images";
@@ -31,7 +30,7 @@ type HomeScreenProps = {
 
 const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [count, setCount] = React.useState<number>(0);
-  const { isWideLayout: isWebDesktop } = useResponsiveLayout();
+  const { width, height, isWideLayout: isWebDesktop } = useResponsiveLayout();
   const { t } = useTranslation();
   const { isSubscribed } = useSubscription();
   const hasPremium = isSubscribed;
@@ -113,17 +112,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   if (isWebDesktop) {
-    // The wide layout is taller than many windows that still qualify as "wide" (the 60px
-    // headline, CTA and a 420px hero image need roughly 800px), so it owns its vertical
-    // scrolling instead of relying on the surrounding shell. Without this the content below the
-    // fold was clipped and unreachable at widths 760-900 (mobile shell, no scroll container) and
-    // at heights under ~800 in the desktop shell.
+    // The desktop shell already bounds this screen to the area below its navbar. Keep the hero
+    // inside that slot instead of nesting another scroll view, which previously stretched the
+    // flex-growing gradient and pushed the content far below the fold.
     return (
-      <ScrollView
-        style={styles.webScroll}
-        contentContainerStyle={styles.webScrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
       <LinearGradient
         colors={[
           "rgba(218,235,246,1)",
@@ -147,51 +139,60 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 </Text>
               </View>
             </View>
-          ) : (
-            <View />
-          )}
+          ) : null}
 
-          <Text style={styles.webHeadline}>{t("helpCalculateHealthAge")}</Text>
-
-          <View style={styles.webCtaRow}>
-            <TouchableOpacity onPress={onStartAssessment} activeOpacity={0.88} style={styles.webCtaBtn}>
-              <LinearGradient
-                colors={["#18A9E6", "#2B57A6"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.webCtaGradient}
+          <View style={styles.webHeroContent}>
+            <View style={styles.webCopy}>
+              <Text
+                style={[
+                  styles.webHeadline,
+                  width < 900 && styles.webHeadlineCompact,
+                ]}
               >
-                <Text style={styles.webCtaText}>{t("startAssessment")}</Text>
-              </LinearGradient>
-            </TouchableOpacity>
-          </View>
+                {t("helpCalculateHealthAge")}
+              </Text>
 
-          <View style={styles.webImageWrap}>
-            <Image source={require("../../assets/images/bg-hero.png")} style={styles.webImage} />
+              <View style={styles.webCtaRow}>
+                <TouchableOpacity
+                  onPress={onStartAssessment}
+                  activeOpacity={0.88}
+                  style={styles.webCtaBtn}
+                  accessibilityRole="button"
+                >
+                  <LinearGradient
+                    colors={["#18A9E6", "#2B57A6"]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.webCtaGradient}
+                  >
+                    <Text style={styles.webCtaText}>{t("startAssessment")}</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.webImageWrap}>
+              <Image
+                source={require("../../assets/images/bg-hero.png")}
+                style={[
+                  styles.webImage,
+                  {
+                    maxWidth: Math.min(480, Math.max(250, height - 220)),
+                  },
+                ]}
+              />
+            </View>
           </View>
         </View>
       </LinearGradient>
-      </ScrollView>
     );
   }
 
   return (
     <View style={styles.container}>
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.mobileScrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-      <View style={{ width: "100%" }}>
+      <View style={styles.mobileContent}>
         {!hasPremium && (
-          <View
-            style={{
-              width: "100%",
-              flexDirection: "row",
-              justifyContent: "flex-end",
-            }}
-          >
+          <View style={styles.mobileLimitRow}>
             <LinearGradient
               colors={["#F3E7DA", "#E8D4C4"]}
               start={{ x: 0, y: 0 }}
@@ -204,10 +205,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 flexShrink: 1,
               }}
             >
-              {/* <Image
-                  source={require("../../assets/images/icon.png")}
-                  style={{ width: 50, height: 50, borderRadius: 999999 }}
-                ></Image> */}
               <View
                 style={{
                   borderRadius: 999999,
@@ -247,35 +244,43 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             </LinearGradient>
           </View>
         )}
-        <View>
+        <View style={styles.mobileHeroBody}>
           <Font
             text="helpCalculateHealthAge"
-            style={{ fontWeight: "400", fontSize: 24, marginVertical: 10 }}
+            style={[
+              styles.mobileHeadline,
+              height < 650 && styles.mobileHeadlineCompact,
+            ]}
           ></Font>
-          <View
-            style={{
-              width: "100%",
-              flexDirection: "row",
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          >
-            <Image source={require("../../assets/images/bg-hero.png")} style={styles.mobileHeroImage} />
-          </View>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-            {/* <Image
-              source={icons.message}
-              style={{ width: 64, height: 64 }}
-            ></Image> */}
-          </View>
+          <Image
+            source={require("../../assets/images/bg-hero.png")}
+            style={[
+              styles.mobileHeroImage,
+              { maxWidth: Math.min(320, Math.max(90, (height - 220) * 0.75)) },
+            ]}
+          />
         </View>
+      <View style={styles.mobileAboutFooter}>
+        <View style={styles.mobileAboutHeadingRow}>
+          <Text style={styles.mobileAboutTitle}>{t("aboutTheAppTitle")}</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => navigation.navigate("AboutAppScreen")}
+            style={styles.mobileAboutLinkButton}
+          >
+            <Text style={styles.mobileAboutLink}>{t("about")}</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.mobileAboutDescription} numberOfLines={2}>
+          {t("aboutTheAppDesc")}
+        </Text>
       </View>
-      </ScrollView>
+      </View>
       <Button
         type="intro"
         style={{
           padding: 10,
-          marginTop: 12,
+          marginTop: 8,
         }}
         title="startAssessment"
         onPress={onStartAssessment}
@@ -293,8 +298,76 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
   },
-  mobileScrollContent: {
-    flexGrow: 1,
+  mobileContent: {
+    flex: 1,
+    minHeight: 0,
+    justifyContent: "space-between",
+  },
+  mobileLimitRow: {
+    width: "100%",
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    minHeight: 28,
+  },
+  mobileHeroBody: {
+    flex: 1,
+    minHeight: 0,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  mobileHeadline: {
+    width: "100%",
+    fontWeight: "400",
+    fontSize: 24,
+    lineHeight: 30,
+    marginVertical: 6,
+  },
+  mobileHeadlineCompact: {
+    fontSize: 21,
+    lineHeight: 26,
+  },
+  mobileAboutFooter: {
+    width: "100%",
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#DCE6F0",
+  },
+  mobileAboutHeadingRow: {
+    width: "100%",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    columnGap: 12,
+    rowGap: 4,
+    marginBottom: 4,
+  },
+  mobileAboutTitle: {
+    flexShrink: 1,
+    color: "#20497F",
+    fontSize: 15,
+    fontWeight: "700",
+    textAlign: "auto",
+  },
+  mobileAboutLinkButton: {
+    minHeight: 36,
+    minWidth: 44,
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  mobileAboutLink: {
+    color: "#2B57A6",
+    fontSize: 13,
+    fontWeight: "600",
+    textDecorationLine: "underline",
+    textAlign: "auto",
+  },
+  mobileAboutDescription: {
+    color: "#566478",
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "auto",
   },
   welcomeText: {
     fontSize: 24,
@@ -304,34 +377,26 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: "gray",
   },
-  webScroll: {
-    flex: 1,
-  },
-  webScrollContent: {
-    // Fill the window when the content is shorter, grow (and scroll) when it is taller.
-    flexGrow: 1,
-  },
-  // flexGrow, not flex: 1: inside a scroll content container `flex: 1` would pin the gradient to
-  // the viewport (web) or collapse it (native) and the content would overflow it instead of
-  // growing the scrollable area.
   webContainer: {
-    flexGrow: 1,
-    paddingTop: 44,
-    paddingBottom: 46,
+    flex: 1,
+    justifyContent: "center",
+    paddingTop: 24,
+    paddingBottom: 24,
     paddingHorizontal: 24,
   },
   webHero: {
-    flexGrow: 1,
-    maxWidth: 1110,
+    flex: 1,
+    maxWidth: 1080,
     width: "100%",
     alignSelf: "center",
+    justifyContent: "center",
   },
   webLimitPillOuter: {
     alignSelf: "flex-end",
     borderRadius: 999,
     padding: 1,
     backgroundColor: "#F0D6BA",
-    marginBottom: 20,
+    marginBottom: 12,
   },
   webLimitPillInner: {
     borderRadius: 999,
@@ -353,26 +418,40 @@ const styles = StyleSheet.create({
   },
   webHeadline: {
     color: "#20497F",
-    fontSize: 60,
+    fontSize: 52,
     fontWeight: "700",
-    lineHeight: 72,
-    maxWidth: 580,
-    marginBottom: 18,
+    lineHeight: 62,
+    maxWidth: 530,
+    marginBottom: 16,
+  },
+  webHeadlineCompact: {
+    fontSize: 42,
+    lineHeight: 50,
+  },
+  webHeroContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 28,
+  },
+  webCopy: {
+    flex: 1,
+    minWidth: 0,
+    maxWidth: 540,
   },
   webImageWrap: {
+    flex: 1,
+    minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: -4,
   },
   webImage: {
     width: "100%",
-    maxWidth: 560,
     aspectRatio: 560 / 420,
     resizeMode: "contain",
   },
   webCtaRow: {
-    marginTop: 4,
-    marginBottom: 18,
+    marginTop: 8,
     width: "100%",
     alignItems: "flex-start",
     justifyContent: "flex-start",
@@ -385,7 +464,8 @@ const styles = StyleSheet.create({
   },
   webCtaGradient: {
     borderRadius: 999,
-    paddingVertical: 18,
+    minHeight: 56,
+    paddingVertical: 14,
     alignItems: "center",
     justifyContent: "center",
   },

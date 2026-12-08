@@ -701,12 +701,9 @@ const WebPage: React.FC<{ children: React.ReactNode; routeName?: string }> = ({ 
   );
 };
 const WebPageFullBleed: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // HomeScreen (the sole user of this wrapper) owns its vertical scrolling on every platform
-  // via its own ScrollView, in both its wide and compact layouts. This wrapper therefore only
-  // supplies the bounded, full-width slot: it must NOT add a second scroll container on top
-  // (the old native-only ScrollView here would now nest inside Home's, and two scrollers
-  // competing for the same gesture is exactly what we avoid). `page`'s web overflowY stays as
-  // a harmless fallback: Home's ScrollView is bounded by this slot, so the page never overflows.
+  // HomeScreen fits its responsive hero into this bounded slot. Keep this one screen from
+  // inheriting the general web page's overflow scroller, which otherwise exposes a page-level
+  // scrollbar even when the Home layout is sized to the viewport.
   return (
     <View style={[webStyles.page, webStyles.pageNoPadding]}>
       <View style={webStyles.pageInnerFluid}>{children}</View>
@@ -1604,6 +1601,7 @@ const webStyles = StyleSheet.create({
   },
   pageNoPadding: {
     paddingHorizontal: 0,
+    overflowY: "hidden" as any,
   },
   pageInnerFluid: {
     flex: 1,
