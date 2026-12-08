@@ -1,6 +1,6 @@
 import { createStackNavigator } from "@react-navigation/stack";
 import React from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Text, TouchableOpacity, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import ChangeLanguage from "../screens/ChangesLanguage";
 import IntroScreen1 from "../screens/IntroScreen1";
@@ -14,7 +14,8 @@ import VerifyEmailScreen from "../screens/VerifyEmailScreen";
 import ForgotPasswordScreen from "../screens/ForgotPasswordScreen";
 import { useAuth } from "../context/authContext";
 import i18n from "../components/i18n";
-import { applyDirection, useDirection } from "../components/utils/rtl";
+import { applyDirection, LANGUAGE_STORAGE_KEY, useDirection } from "../components/utils/rtl";
+import { markOnboardingCompleted, ONBOARDING_COMPLETED_KEY } from "../components/utils/startupPersistence";
 import { WEB_BOUNDED_CARD_STYLE } from "../components/utils/layout";
 import { useTranslation } from "react-i18next";
 
@@ -33,72 +34,99 @@ export type RootStackParamList = {
 };
 
 const Stack = createStackNavigator<RootStackParamList, "RootStack">();
-const ONBOARDING_COMPLETED_KEY = "onboarding_completed";
-const LANGUAGE_KEY = "language";
-
 type StartupState = {
-  loaded: boolean;
+  status: "loading" | "ready" | "error";
   hasLanguage: boolean;
   onboardingCompleted: boolean;
 };
 
 const AppNavigator: React.FC = () => {
   const { t } = useTranslation();
-  const { isHydrated } = useAuth();
+  const { isHydrated, isAuthenticated } = useAuth();
   // Re-renders on language change, so `direction` is always current.
   const { direction } = useDirection();
   const [startupState, setStartupState] = React.useState<StartupState>({
-    loaded: false,
+    status: "loading",
     hasLanguage: false,
     onboardingCompleted: false,
   });
 
-  React.useEffect(() => {
-    const resolveInitialRoute = async () => {
-      try {
-        const [language, onboardingCompleted] = await Promise.all([
-          AsyncStorage.getItem(LANGUAGE_KEY),
-          AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY),
-        ]);
+  const resolveInitialRoute = React.useCallback(async () => {
+    setStartupState((current) => ({ ...current, status: "loading" }));
+    try {
+      const [language, onboardingCompleted] = await Promise.all([
+        AsyncStorage.getItem(LANGUAGE_STORAGE_KEY),
+        AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY),
+      ]);
 
-        if (language) {
-          await i18n.changeLanguage(language);
-        }
-
-        // Establish the writing direction before the first screen mounts, so an
-        // RTL language renders correctly from a cold start with no reload.
-        applyDirection(language);
-
-        setStartupState({
-          loaded: true,
-          hasLanguage: Boolean(language),
-          onboardingCompleted: onboardingCompleted === "true",
-        });
-      } catch (error) {
-        console.error("Failed to resolve initial route:", error);
-        setStartupState({
-          loaded: true,
-          hasLanguage: false,
-          onboardingCompleted: false,
-        });
+      if (language) {
+        await i18n.changeLanguage(language);
       }
-    };
 
-    resolveInitialRoute();
+      // Establish the writing direction before the first screen mounts, so an
+      // RTL language renders correctly from a cold start with no reload.
+      applyDirection(language);
+
+      setStartupState({
+        status: "ready",
+        hasLanguage: Boolean(language),
+        onboardingCompleted: onboardingCompleted === "true",
+      });
+    } catch (error) {
+      // A storage error is unknown setup state, not evidence of a fresh install.
+      // Keep the first-run screens gated until the read can be retried.
+      console.error("Failed to resolve initial route:", error);
+      setStartupState((current) => ({ ...current, status: "error" }));
+    }
   }, []);
 
-  if (!startupState.loaded || !isHydrated) {
+  React.useEffect(() => {
+    void resolveInitialRoute();
+  }, [resolveInitialRoute]);
+
+  React.useEffect(() => {
+    if (
+      startupState.status !== "ready" ||
+      !isHydrated ||
+      !isAuthenticated ||
+      startupState.onboardingCompleted
+    ) {
+      return;
+    }
+
+    // A restored authenticated session proves this device already completed setup.
+    // Record that for the signed-out path too; signing out never clears this marker.
+    markOnboardingCompleted()
+      .then(() => setStartupState((current) => ({ ...current, onboardingCompleted: true })))
+      .catch((error) => console.error("Failed to persist restored setup state:", error));
+  }, [isAuthenticated, isHydrated, startupState.onboardingCompleted, startupState.status]);
+
+  if (!isHydrated || startupState.status !== "ready") {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator />
-        <Text style={{ marginTop: 10, color: "#475569" }}>{t("loading")}</Text>
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: 24 }}>
+        {startupState.status === "error" ? (
+          <>
+            <Text style={{ color: "#475569", textAlign: "center" }}>{t("Error")}</Text>
+            <TouchableOpacity onPress={() => void resolveInitialRoute()} style={{ marginTop: 16 }}>
+              <Text style={{ color: "#0C9FD5", fontWeight: "600" }}>{t("checkAgain")}</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <>
+            <ActivityIndicator />
+            <Text style={{ marginTop: 10, color: "#475569" }}>{t("loading")}</Text>
+          </>
+        )}
       </View>
     );
   }
 
-  const phase = !startupState.hasLanguage
+  // A stored authenticated session is also proof that a returning user has already
+  // passed first-run setup. AuthProvider only sets isHydrated after checking storage.
+  const setupCompleted = startupState.onboardingCompleted || isAuthenticated;
+  const phase = !startupState.hasLanguage && !setupCompleted
     ? "language"
-    : !startupState.onboardingCompleted
+    : !setupCompleted
       ? "onboarding"
       : "app";
 

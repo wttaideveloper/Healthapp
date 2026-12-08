@@ -1,4 +1,5 @@
 import React from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   View,
   Text,
@@ -13,10 +14,11 @@ import Font from "../components/CustomisedFont";
 import i18n from "../components/i18n";
 import { LinearGradient } from "expo-linear-gradient";
 import Button from "../components/Button";
-import { switchLanguage } from "../components/utils/rtl";
+import { LANGUAGE_STORAGE_KEY, switchLanguage } from "../components/utils/rtl";
 import { SELECTABLE_LANGUAGES } from "../components/utils/languages";
 import { useResponsiveLayout } from "../components/utils/layout";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { notify } from "../components/utils/notify";
 
 type LanguageScreenProps = {
   navigation: StackNavigationProp<RootStackParamList, "Language">;
@@ -26,6 +28,8 @@ const languages = SELECTABLE_LANGUAGES;
 const LanguageScreen: React.FC<LanguageScreenProps> = ({ navigation }) => {
   const { t } = useTranslation();
   const [language, setLanguage] = React.useState(i18n.language);
+  const pendingLanguageChangeRef = React.useRef<Promise<unknown> | null>(null);
+  const continuingRef = React.useRef(false);
   const { width, isWideLayout: isWebDesktop } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const columns = width < 360 ? 3 : 4;
@@ -37,7 +41,25 @@ const LanguageScreen: React.FC<LanguageScreenProps> = ({ navigation }) => {
     // switchLanguage persists language + direction, swaps translations, and
     // prompts for a restart only when the writing direction actually flips.
     setLanguage(lng);
-    void switchLanguage(lng);
+    const pendingChange = switchLanguage(lng);
+    pendingLanguageChangeRef.current = pendingChange;
+    void pendingChange.catch((error) => console.error("Failed to change language:", error));
+  };
+
+  const continueToOnboarding = async () => {
+    if (continuingRef.current) return;
+    continuingRef.current = true;
+    try {
+      // Wait for any language tap still writing, then persist the final choice again
+      // before navigating. Pressing Next accepts the visibly selected language too.
+      await pendingLanguageChangeRef.current;
+      await AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      navigation.navigate("Intro1");
+    } catch (error) {
+      console.error("Failed to persist first-run language:", error);
+      notify(t("Error"));
+      continuingRef.current = false;
+    }
   };
 
   // NOTE: this screen deliberately does NOT persist a language on mount.
@@ -80,7 +102,7 @@ const LanguageScreen: React.FC<LanguageScreenProps> = ({ navigation }) => {
 
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => navigation.navigate("Intro1")}
+            onPress={() => void continueToOnboarding()}
             style={styles.webNextButtonTouch}
           >
             <LinearGradient
@@ -187,11 +209,7 @@ const LanguageScreen: React.FC<LanguageScreenProps> = ({ navigation }) => {
           // right: 0,
         }}
         title="next"
-        onPress={() => {
-          console.log("pressed");
-          
-          navigation.navigate("Intro1");
-        }}
+        onPress={() => void continueToOnboarding()}
         ></Button>
         {/* </View> */}
     </ScrollView>

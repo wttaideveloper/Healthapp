@@ -12,13 +12,12 @@ import { RootStackParamList } from "../navigation/AppNavigator";
 import Font from "../components/CustomisedFont";
 import { icons } from "../components/images";
 import Button from "../components/Button";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTranslation } from "react-i18next";
 import { flipIcon } from "../components/utils/rtl";
 import { useResponsiveLayout } from "../components/utils/layout";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-const ONBOARDING_COMPLETED_KEY = "onboarding_completed";
+import { markOnboardingCompleted } from "../components/utils/startupPersistence";
+import { notify } from "../components/utils/notify";
 
 type IntroScreen1Props = {
   navigation: StackNavigationProp<RootStackParamList, "Intro1">;
@@ -27,6 +26,7 @@ type IntroScreen1Props = {
 const IntroScreen1: React.FC<IntroScreen1Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const [step, setStep] = React.useState(1);
+  const completingRef = React.useRef(false);
   const { width, height, isWideLayout: isWebDesktop } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const isWeb = Platform.OS === "web";
@@ -46,6 +46,19 @@ const IntroScreen1: React.FC<IntroScreen1Props> = ({ navigation }) => {
     }
 
     navigation.replace("InitialScreen");
+  };
+
+  const finishOnboarding = async () => {
+    if (completingRef.current) return;
+    completingRef.current = true;
+    try {
+      await markOnboardingCompleted();
+      navigation.replace("InitialScreen");
+    } catch (error) {
+      console.error("Failed to persist onboarding:", error);
+      notify(t("Error"));
+      completingRef.current = false;
+    }
   };
 
   // React.useEffect(() => {
@@ -171,18 +184,14 @@ const IntroScreen1: React.FC<IntroScreen1Props> = ({ navigation }) => {
               setStep(step + 1);
               // handleNext();
             } else {
-              AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, "true")
-                .catch((error) => console.error("Failed to persist onboarding:", error))
-                .finally(() => {
-                  navigation.replace("InitialScreen");
-                });
+              void finishOnboarding();
             }
           }}
         ></Button>
         {step === 3 ? (
           <TouchableOpacity
             style={styles.signInLink}
-            onPress={() => navigation.replace("InitialScreen")}
+            onPress={() => void finishOnboarding()}
           >
             <Text style={{ color: "#0C9FD5", fontWeight: "500", fontSize: 13 }}>{t("continueToApp")}</Text>
           </TouchableOpacity>
