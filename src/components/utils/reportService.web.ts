@@ -24,6 +24,7 @@ import {
 } from "./webStorageLock";
 import * as Crypto from "expo-crypto";
 import { notifyLocalReportMutation } from "./reportSyncCoordinator";
+import { announceReportsRemoved, assessmentReportId, storedReportHoldsContent } from "./assessmentSession";
 import type { SyncStatus } from "./types";
 import {
   commitWebLocalMutationUnlocked,
@@ -426,6 +427,81 @@ const readReportGroups = (): Promise<StoredReportGroup[]> => readStoredArray(REP
 const writeReportGroups = (rows: StoredReportGroup[]): Promise<void> =>
   writeStoredArray(REPORT_GROUPS_KEY, rows);
 
+/**
+ * Appends a report and queues its creation (and its group links). Must run inside the web storage lock, which the
+ * callers hold: addReport (a new record every time) and saveAssessmentReport (one record per assessment).
+ */
+const insertReportUnlocked = async (
+  ownerId: string,
+  id: string,
+  userName: string,
+  userEmail: string,
+  title: string,
+  answers: { questionId: number; text: string; points: number }[],
+  reportData: unknown,
+  groupIds?: string[]
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const mutationId = Crypto.randomUUID();
+
+  // A report can only be put into groups its owner owns. Checked BEFORE anything is written, so a
+  // refused group never leaves a half-saved report behind.
+  if (groupIds && groupIds.length > 0) {
+    const groups = await readGroups();
+    for (const groupId of groupIds) {
+      requireOwnedGroup(groups, groupId, ownerId);
+    }
+  }
+
+  // Re-read the stored array as-is (including records this build cannot display) and append.
+  const stored = await readStoredArray(REPORTS_KEY);
+  stored.push({
+    id,
+    user_id: ownerId,
+    user_name: userName,
+    user_email: userEmail,
+    title,
+    answers: JSON.stringify(answers ?? []),
+    report_data: JSON.stringify(reportData ?? {}),
+    date: todayKey(),
+    created_at: now,
+    server_version: 0,
+    updated_at: now,
+    deleted_at: null,
+    sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+    last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId,
+  } as StoredReport);
+  const mutations: any[] = [{
+    type: "report.create", mutationId, id, userName, userEmail: userEmail || null, title,
+    answers: answers ?? [], reportData: (reportData ?? {}) as Record<string, unknown>,
+    date: todayKey(), createdAt: now,
+  }];
+
+  const values: Array<[string, string]> = [[REPORTS_KEY, JSON.stringify(stored)]];
+  if (groupIds && groupIds.length > 0) {
+    const rows = await readReportGroups();
+    for (const groupId of groupIds) {
+      const linkMutationId = Crypto.randomUUID();
+      rows.push({ report_id: id, group_id: groupId, server_version: 0, updated_at: now,
+        deleted_at: null, sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
+        last_mutation_id: ownerId === GUEST_OWNER_ID ? null : linkMutationId });
+      mutations.push({
+        type: "relationship.put", mutationId: linkMutationId, reportId: id, groupId, expectedVersion: 0,
+      });
+    }
+    values.push([REPORT_GROUPS_KEY, JSON.stringify(rows)]);
+  }
+  await commitWebLocalMutationUnlocked(ownerId, values, { add: mutations });
+
+  // Read it back: a store that accepts the write but does not keep it must not look like success.
+  const check = await AsyncStorage.getItem(REPORTS_KEY).catch(() => null);
+  if (!check || !check.includes(`"${id}"`)) {
+    throw new ReportStorageError("write-failed", "The saved report could not be read back.");
+  }
+
+  if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+};
+
 export const addReport = (
   userId: string,
   userName: string,
@@ -442,81 +518,24 @@ export const addReport = (
     // retained only for API compatibility and cannot assign a record to a different account.
     const ownerId = await getCurrentOwnerId();
     const id = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const now = new Date().toISOString();
-    const mutationId = Crypto.randomUUID();
-
-    // A report can only be put into groups its owner owns. Checked BEFORE anything is written, so a
-    // refused group never leaves a half-saved report behind.
-    if (groupIds && groupIds.length > 0) {
-      const groups = await readGroups();
-      for (const groupId of groupIds) {
-        requireOwnedGroup(groups, groupId, ownerId);
-      }
-    }
-
-    // Re-read the stored array as-is (including records this build cannot display) and append.
-    const stored = await readStoredArray(REPORTS_KEY);
-    stored.push({
-      id,
-      user_id: ownerId,
-      user_name: userName,
-      user_email: userEmail,
-      title,
-      answers: JSON.stringify(answers ?? []),
-      report_data: JSON.stringify(reportData ?? {}),
-      date: todayKey(),
-      created_at: now,
-      server_version: 0,
-      updated_at: now,
-      deleted_at: null,
-      sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
-      last_mutation_id: ownerId === GUEST_OWNER_ID ? null : mutationId,
-    } as StoredReport);
-    const mutations: any[] = [{
-      type: "report.create", mutationId, id, userName, userEmail: userEmail || null, title,
-      answers: answers ?? [], reportData: (reportData ?? {}) as Record<string, unknown>,
-      date: todayKey(), createdAt: now,
-    }];
-
-    const values: Array<[string, string]> = [[REPORTS_KEY, JSON.stringify(stored)]];
-    if (groupIds && groupIds.length > 0) {
-      const rows = await readReportGroups();
-      for (const groupId of groupIds) {
-        const linkMutationId = Crypto.randomUUID();
-        rows.push({ report_id: id, group_id: groupId, server_version: 0, updated_at: now,
-          deleted_at: null, sync_status: ownerId === GUEST_OWNER_ID ? "local" : "pending",
-          last_mutation_id: ownerId === GUEST_OWNER_ID ? null : linkMutationId });
-        mutations.push({
-          type: "relationship.put", mutationId: linkMutationId, reportId: id, groupId, expectedVersion: 0,
-        });
-      }
-      values.push([REPORT_GROUPS_KEY, JSON.stringify(rows)]);
-    }
-    await commitWebLocalMutationUnlocked(ownerId, values, { add: mutations });
-
-    // Read it back: a store that accepts the write but does not keep it must not look like success.
-    const check = await AsyncStorage.getItem(REPORTS_KEY).catch(() => null);
-    if (!check || !check.includes(`"${id}"`)) {
-      throw new ReportStorageError("write-failed", "The saved report could not be read back.");
-    }
-
-    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+    await insertReportUnlocked(ownerId, id, userName, userEmail, title, answers, reportData, groupIds);
     return id;
   });
 
-export const updateReport = (
+type ReportChanges = Partial<{
+  userName: string; userEmail: string | null; title: string;
+  answers: { questionId: number; text: string; points: number }[];
+  reportData: unknown; date: string;
+}>;
+
+/** Writes `changes` onto the stored report at `index` and queues the update. Runs inside the web storage lock. */
+const updateReportAtUnlocked = async (
+  ownerId: string,
+  stored: any[],
+  index: number,
   reportId: string,
-  changes: Partial<{
-    userName: string; userEmail: string | null; title: string;
-    answers: { questionId: number; text: string; points: number }[];
-    reportData: unknown; date: string;
-  }>
-): Promise<void> => withStorageLock(async () => {
-  const ownerId = await getCurrentOwnerId();
-  const stored = await readStoredArray(REPORTS_KEY);
-  const index = stored.findIndex((item) => item?.id === reportId && ownerOfStoredItem(item) === ownerId);
-  if (index < 0) throw new ReportStorageError("not-allowed", "This report is not available to the current account.");
-  if (Object.keys(changes).length === 0) return;
+  changes: ReportChanges
+): Promise<void> => {
   const row = stored[index] as StoredReport;
   const mutationId = Crypto.randomUUID();
   const expectedVersion = await getWebExpectedVersionUnlocked(
@@ -539,7 +558,68 @@ export const updateReport = (
     changes: changes as any,
   }] });
   if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+};
+
+export const updateReport = (
+  reportId: string,
+  changes: ReportChanges
+): Promise<void> => withStorageLock(async () => {
+  const ownerId = await getCurrentOwnerId();
+  const stored = await readStoredArray(REPORTS_KEY);
+  const index = stored.findIndex((item) => item?.id === reportId && ownerOfStoredItem(item) === ownerId);
+  if (index < 0) throw new ReportStorageError("not-allowed", "This report is not available to the current account.");
+  if (Object.keys(changes).length === 0) return;
+  await updateReportAtUnlocked(ownerId, stored, index, reportId, changes);
 });
+
+/**
+ * Saves the report of ONE assessment session, at most once: the record id comes from the session (see
+ * assessmentSession.ts), so asking again finds the record this assessment already has. Unchanged content writes
+ * nothing and sends nothing; changed content brings that same record up to date. The check and the write happen
+ * under one storage lock.
+ */
+export const saveAssessmentReport = (
+  sessionId: string,
+  userName: string,
+  userEmail: string,
+  title: string,
+  answers: { questionId: number; text: string; points: number }[],
+  reportData: unknown,
+  groupIds?: string[]
+): Promise<{ id: string; outcome: "created" | "updated" | "unchanged" }> =>
+  withStorageLock(async () => {
+    const ownerId = await getCurrentOwnerId();
+    const id = assessmentReportId(sessionId, ownerId);
+    if (!id) throw new ReportStorageError("not-allowed", "This assessment cannot be saved to History.");
+
+    const stored = await readStoredArray(REPORTS_KEY);
+    const index = stored.findIndex((item) => item?.id === id && ownerOfStoredItem(item) === ownerId);
+    if (index < 0) {
+      await insertReportUnlocked(ownerId, id, userName, userEmail, title, answers, reportData, groupIds);
+      return { id, outcome: "created" as const };
+    }
+    if (storedReportHoldsContent(stored[index] as StoredReport, {
+      userName, userEmail: userEmail || null, title, answers, reportData,
+    })) {
+      return { id, outcome: "unchanged" as const };
+    }
+    // Same assessment, changed answers or name: the one record follows what the report now shows.
+    await updateReportAtUnlocked(ownerId, stored, index, id, { userName, answers, reportData });
+    return { id, outcome: "updated" as const };
+  });
+
+/** Whether the current account already has the report of this assessment session. Never throws. */
+export const hasAssessmentReport = async (sessionId: unknown): Promise<boolean> => {
+  try {
+    const ownerId = await getCurrentOwnerId();
+    const id = assessmentReportId(sessionId, ownerId);
+    if (!id) return false;
+    const stored = await readStoredArray(REPORTS_KEY);
+    return stored.some((item) => item?.id === id && ownerOfStoredItem(item) === ownerId);
+  } catch {
+    return false;
+  }
+};
 
 // Counts today's reports across the whole device. This feeds the free-tier daily limit
 // (subscription logic), so it deliberately ignores the owner.
@@ -662,6 +742,8 @@ export const deleteReports = (reportIds: string[]): Promise<void> =>
         ? [...removedIds].map((id) => ({ entityType: "report" as const, id }))
         : [],
     });
+    // An assessment whose report was just deleted goes on under a new identity (see assessmentSession.ts).
+    announceReportsRemoved(scope.ownerId, [...removedIds]);
     if (scope.ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(scope.ownerId);
   });
 

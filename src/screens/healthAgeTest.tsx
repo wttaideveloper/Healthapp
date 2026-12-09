@@ -44,6 +44,7 @@ import {
   useDiscardDraftWhenRouteRemoved,
   useRouteDraft,
 } from "../components/utils/screenDraft";
+import { ASSESSMENT_SESSION_FIELD, newAssessmentSessionId } from "../components/utils/assessmentSession";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AGE_MAX_DIGITS,
@@ -244,6 +245,10 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
   // back to the one just submitted - from the questions, or with the browser's Back button - finds them again, while
   // opening the form afresh (the mobile drawer keeps one form) starts empty, as it always has.
   const [submitted, setSubmitted] = useRouteDraft(draftKey, "submitted", false);
+  // The identity of this assessment, kept with the form's other drafts (so a resize or a refresh keeps it). It is made when the
+  // questions are started and the report saved for it is addressed by it, so going Back and forward again saves nothing new.
+  // Starting a NEW assessment on this form (below) clears it; the next one gets its own.
+  const [assessmentSessionId, setAssessmentSessionId] = useRouteDraft<string | null>(draftKey, ASSESSMENT_SESSION_FIELD, null);
   const latestRef = React.useRef({ submitted, params: route.params });
   latestRef.current = { submitted, params: route.params };
   React.useEffect(
@@ -254,6 +259,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
         latestRef.current.submitted = false;
         setSubmitted(false);
         if (arrivedByHistory() || params?.resumeFromQuestions) return;
+        setAssessmentSessionId(null);
         setStep(1);
         setSelectedAge("");
         setGlucoseSource(null);
@@ -2377,6 +2383,7 @@ const HealthAgeTest: React.FC<HealthAgeTestProps> = ({ navigation, route }) => {
                   }
                 }
                 setStepError(null);
+                if (!assessmentSessionId) setAssessmentSessionId(newAssessmentSessionId());
                 setSubmitted(true);
                 navigation.navigate("QuestionsScreen", {
                   assessmentKey: draftKey,

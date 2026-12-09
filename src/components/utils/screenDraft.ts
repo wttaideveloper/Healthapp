@@ -1,6 +1,12 @@
 import React from "react";
 import { arrivedByHistory } from "../../navigation/historyTraversal";
 import { isShellSwitchAction } from "../../navigation/shellRoutes";
+import {
+  ASSESSMENT_SESSION_FIELD,
+  assessmentReportId,
+  newAssessmentSessionId,
+  onReportsRemoved,
+} from "./assessmentSession";
 
 /**
  * In-progress, not-yet-submitted values of screens with user input (the Health Age assessment
@@ -65,6 +71,21 @@ export const childDraftKey = (parentKey: string, name: string): string => `${par
 export const assessmentDraftKey = (assessmentKey: unknown, name: string, routeKey: string): string =>
   typeof assessmentKey === "string" && assessmentKey ? childDraftKey(assessmentKey, name) : routeKey;
 
+// An assessment whose saved report was deleted is over as far as that report goes: its id is taken for good, so the
+// assessment gets a fresh session id and saving it again (Back to the Interests, Next) makes a new report. See assessmentSession.ts.
+onReportsRemoved((ownerId, removedIds) => {
+  const removed = new Set(removedIds);
+  let changed = false;
+  drafts.forEach((draft, key) => {
+    const id = assessmentReportId(draft[ASSESSMENT_SESSION_FIELD], ownerId);
+    if (id && removed.has(id)) {
+      drafts.set(key, { ...draft, [ASSESSMENT_SESSION_FIELD]: newAssessmentSessionId() });
+      changed = true;
+    }
+  });
+  if (changed) notifyListeners();
+});
+
 const ownerOf = (draftKey: string): string => draftKey.split(CHILD_MARK)[0]!;
 
 /** Removes a route's draft and the drafts belonging to it. True when something was removed. */
@@ -99,6 +120,13 @@ export const watchDrafts = (listener: () => void): (() => void) => subscribe(lis
 export function writeDraft(routeKey: string, field: string, value: unknown): void {
   drafts.set(routeKey, { ...drafts.get(routeKey), [field]: value });
   notifyListeners();
+}
+
+/** The value stored under (routeKey, field) right now, or undefined. For event handlers; screens use useRouteDraft. */
+export function readDraftField<T>(routeKey: string | undefined, field: string): T | undefined {
+  if (!routeKey) return undefined;
+  const draft = drafts.get(routeKey);
+  return hasField(draft, field) ? (draft[field] as T) : undefined;
 }
 
 export type DraftUpdate<T> = T | ((previous: T) => T);

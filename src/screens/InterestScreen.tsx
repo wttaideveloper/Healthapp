@@ -32,7 +32,8 @@ import * as DocumentPicker from "expo-document-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import CheckBox from "../components/checkbox";
 import CustomInput from "../components/CustomInput";
-import { addReport } from "../components/utils/reportService";
+import { addReport, hasAssessmentReport, saveAssessmentReport } from "../components/utils/reportService";
+import { ASSESSMENT_SESSION_FIELD, isAssessmentSessionId } from "../components/utils/assessmentSession";
 import { getCurrentOwnerId, isReportStorageError } from "../components/utils/historyStorage";
 import { confirmDialog, notify } from "../components/utils/notify";
 import { useTranslation } from "react-i18next";
@@ -46,6 +47,7 @@ import { useResponsiveLayout } from "../components/utils/layout";
 import {
   ASSESSMENT_DRAFT_GROUP,
   assessmentDraftKey,
+  readDraftField,
   useDiscardDraftWhenRouteRemoved,
   useRouteDraft,
 } from "../components/utils/screenDraft";
@@ -210,16 +212,22 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   const reportName = resolveInterestReportName(value.Name, route?.params?.reportData?.name);
 
   
+  // The session of the assessment this screen belongs to: written by the form it was started from (healthAgeTest.tsx).
+  const readAssessmentSessionId = () =>
+    readDraftField<string | null>(route.params?.assessmentKey, ASSESSMENT_SESSION_FIELD);
+
   // Persists the report and tells the user when that fails. Returns whether it was saved. It is
   // awaited before leaving this screen, so History can show the new report straight away and a
   // failure is never silent.
+  // One assessment is saved ONCE: pressing Next again (after Back from the report, or a second tap) finds the report
+  // this assessment already has and keeps it, instead of adding another to History. See assessmentSession.ts.
   const saveReport = async (healthAge: any,potentialAge:any): Promise<boolean> => {
     try {
       // The signed-in account (or the guest). This used to be the hardcoded string "user", which
       // attached every report on the device to nobody in particular.
       const ownerId = await getCurrentOwnerId();
-      const reportId = await addReport(
-        ownerId,
+      const sessionId = readAssessmentSessionId();
+      const reportArguments = [
         reportName,
         "", // Email is not collected on this screen (not required for the Health Age flow); user_email column allows empty string.
         "Report",
@@ -248,7 +256,10 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
           heightValue:route.params.reportData.heightValue,
           weightValue:route.params.reportData.weightValue,
         }
-      );
+      ] as const;
+      // Without a session id (not expected: the form always makes one) there is nothing to recognise the assessment by.
+      if (isAssessmentSessionId(sessionId)) await saveAssessmentReport(sessionId, ...reportArguments);
+      else await addReport(ownerId, ...reportArguments);
       return true;
     } catch (error) {
       console.error("Error saving report:", error);
@@ -284,14 +295,17 @@ const InterestScreen: React.FC<InterestScreenProps> = ({
   };
 
   const calculateAndSave = async () => {
-    const limitStatus = await getDailyLimitStatus(Boolean(isSubscribed));
+    // This assessment's report already exists: saving it again is not a new report, so it does not count against (and
+    // is not blocked by) the daily limit - a free user at 3 of 3 can still return to the report they just made.
+    const alreadySaved = await hasAssessmentReport(readAssessmentSessionId());
+    const limitStatus = alreadySaved ? null : await getDailyLimitStatus(Boolean(isSubscribed));
     // notify/confirmDialog instead of Alert.alert: on web/Electron Alert.alert shows nothing, so
     // "Calculate" silently did nothing for a free user at the daily limit.
-    if (!limitStatus.allowed && limitStatus.countUnavailable) {
+    if (limitStatus && !limitStatus.allowed && limitStatus.countUnavailable) {
       notify(t("Error"), t("dailyLimitCheckFailed"));
       return;
     }
-    if (!limitStatus.allowed) {
+    if (limitStatus && !limitStatus.allowed) {
       const goToPurchase = await confirmDialog({
         title: `${t("dailyLimit")} : ${limitStatus.used}/${FREE_DAILY_TASK_LIMIT}`,
         message: t("JoinPro"),

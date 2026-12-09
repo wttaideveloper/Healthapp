@@ -21,10 +21,13 @@ import {
   calculateHealthAge,
   readExcelFile,
 } from "../components/utils/readExcel";
+import { calculateBMI } from "../components/utils/BmiCalculation";
 import {
+  answerFromBmiCategory,
   chooseAnswer,
   isOptionSelected,
   isQuestionAnswered,
+  withBmiAnswer,
 } from "../components/utils/weightCategory";
 import { useTranslation } from "react-i18next";
 import { flipIcon, forwardIcon, textAlign } from "../components/utils/rtl";
@@ -169,6 +172,10 @@ const questionsData = [
   },
 ];
 
+// "How is your weight?" is classified from the person's BMI rather than asked (see weightCategory.ts).
+const WEIGHT_QUESTION = "howIsWeight";
+const WEIGHT_QUESTION_INDEX = questionsData.findIndex((item) => item.question === WEIGHT_QUESTION);
+
 const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
 
@@ -191,6 +198,34 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
   );
   useDiscardDraftWhenRouteRemoved(navigation, route.key, ASSESSMENT_DRAFT_GROUP);
   const [questionError, setQuestionError] = React.useState<ValidationError | null>(null);
+
+  // "How is your weight?" is answered from the BMI of the height and weight entered in the form: the category the
+  // existing BMI calculation (calculateBMI) picks, never a fixed default. null when they give no BMI.
+  const { weightValue, selectedWeightUnit, heightValue, selectedHeightUnit } = route?.params ?? {};
+  const bmiAnswer = React.useMemo(
+    () =>
+      answerFromBmiCategory(
+        questionsData[WEIGHT_QUESTION_INDEX].id,
+        calculateBMI(weightValue, selectedWeightUnit, heightValue, selectedHeightUnit)
+      ),
+    [weightValue, selectedWeightUnit, heightValue, selectedHeightUnit]
+  );
+  // From the moment the person reaches that question its answer is the BMI category, and it is worked out again from
+  // the current measurements every time (they can be edited in the form and the questions opened again), so it can
+  // never be left over from earlier values. Before that point nothing is added, so the progress bar still counts only
+  // the questions reached. Everything below that reads or scores the answers uses `answers`.
+  const answers = React.useMemo(
+    () =>
+      bmiAnswer && currentIndex >= WEIGHT_QUESTION_INDEX
+        ? withBmiAnswer(selectedAnswers, bmiAnswer)
+        : selectedAnswers,
+    [bmiAnswer, currentIndex, selectedAnswers]
+  );
+  // Keep the stored answers in step, so going Back and forward, resizing the window and returning from the form all keep
+  // the answer (and the progress it counts for). withBmiAnswer returns the same array when nothing changed: no loop.
+  React.useEffect(() => {
+    if (answers !== selectedAnswers) setSelectedAnswers(answers);
+  }, [answers, selectedAnswers, setSelectedAnswers]);
 
   // Citation backing the medical guidance behind the current question.
   const questionSourceUrl = getQuestionSourceUrl(
@@ -220,17 +255,16 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
     if (questionError) {
       setQuestionError(null);
     }
-    // The only place an answer is ever set: the person tapping an option. Nothing is pre-selected for any question,
-    // including "How is your weight?".
+    // The person tapping an option. ("How is your weight?" is answered from the BMI instead: see `answers` above.)
     setSelectedAnswers((prev) => chooseAnswer(prev, Id, { text: selectedOption, points }));
   };
 
   const handleNext = () => {
     const currentQuestionId = questionsData[currentIndex].id;
 
-    // Every question is mandatory, "How is your weight?" included: nothing is answered for the person, so Next stays
-    // blocked (with the same message as every other question) until they tap an option.
-    if (!isQuestionAnswered(selectedAnswers, currentQuestionId)) {
+    // Every question is mandatory: Next stays blocked (with the same message for all of them) until the current one has
+    // an answer - a tapped option, or for "How is your weight?" the category from the BMI.
+    if (!isQuestionAnswered(answers, currentQuestionId)) {
       const error = { key: "validation.selectOption" };
       setQuestionError(error);
       if (Platform.OS !== "web") {
@@ -239,7 +273,7 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
       return;
     }
     if (currentIndex + 1 == 12) {
-      if (selectedAnswers.length !== 12) {
+      if (answers.length !== 12) {
         const error = { key: "validation.completeQuestions" };
         setQuestionError(error);
         if (Platform.OS !== "web") {
@@ -249,12 +283,12 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
       }
     }
     if (currentIndex < questionsData.length - 1) {
-      // Moving on only changes which question is shown. It never adds, changes or removes an answer: in particular the
-      // weight question is not filled in from the BMI, so it opens with no option selected.
+      // Moving on only changes which question is shown; when that is "How is your weight?" its answer (the BMI
+      // category) is already in `answers` for the very first render of it.
       setCurrentIndex(currentIndex + 1);
     } else {
       // Calculate total score when quiz ends
-      if (currentIndex + 1 !== selectedAnswers.length) {
+      if (currentIndex + 1 !== answers.length) {
         // Same localized message and handling as the identical check above (was hardcoded English).
         const error = { key: "validation.completeQuestions" };
         setQuestionError(error);
@@ -263,7 +297,7 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
         }
         return;
       }
-      const totalScore = selectedAnswers.reduce(
+      const totalScore = answers.reduce(
         (sum, answer) => sum + answer.points,
         0
       );
@@ -271,7 +305,7 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
       navigation.navigate("InterestScreen", {
         assessmentKey: route.params?.assessmentKey,
         totalScore: totalScore,
-        answers: selectedAnswers,
+        answers: answers,
         reportData: {
           name: route?.params?.name,
           height: route?.params?.height,
@@ -381,7 +415,7 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
         <View style={{ marginVertical: 20 }}>
           <ProgressBar
             progress={`${Math.round(
-              (selectedAnswers.length / questionsData.length) * 100
+              (answers.length / questionsData.length) * 100
             )}%`}
           />
         </View>
@@ -413,10 +447,9 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
 
         {/*
           Apple Guideline 1.4.1: every question that carries medical guidance
-          shows its source inline. The weight question is answered by the user
-          themselves (nothing is pre-selected from their BMI), and its citation
-          (CDC adult BMI categories) is the one Apple specifically asked for in
-          the profile-creation flow. It stays shown.
+          shows its source inline. The weight question is auto-classified from
+          the user's BMI, so its citation (CDC adult BMI categories) is the one
+          Apple specifically asked for in the profile-creation flow.
         */}
         {questionSourceUrl ? (
           <TouchableOpacity
@@ -440,6 +473,9 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
           <>
             <Button
               onPress={() => {
+                // The weight question is classified from the BMI: tapping its options changes nothing. Only when no
+                // BMI can be worked out (bmiAnswer is null) does the person choose it themselves.
+                if (questionsData[currentIndex].question === WEIGHT_QUESTION && bmiAnswer) return;
                 setQuestionsText(item.text);
                 handleSelectAnswer(
                   questionsData[currentIndex].id,
@@ -447,8 +483,8 @@ const QuestionsScreen: React.FC<QuestionsProps> = ({ navigation, route }) => {
                   item.points
                 );
               }}
-              // `disabled` is this Button's "not selected" look, not a block on pressing it: every option is tappable.
-              disabled={!isOptionSelected(selectedAnswers, item.id, item.text)}
+              // `disabled` is this Button's "not selected" look: the selected option is drawn in the filled colour.
+              disabled={!isOptionSelected(answers, item.id, item.text)}
               title={item.text}
               style={styles.option}
             ></Button>

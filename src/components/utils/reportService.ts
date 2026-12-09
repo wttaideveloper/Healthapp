@@ -37,6 +37,7 @@ import {
   getNativeRelationshipExpectedVersion,
 } from "./reportSyncStorage";
 import { withNativeReportStorageLock } from "./nativeStorageLock";
+import { announceReportsRemoved, assessmentReportId, storedReportHoldsContent } from "./assessmentSession";
 
 const isWeb = Platform.OS === "web";
 const webImpl = () => require("./reportService.web") as typeof import("./reportService.web");
@@ -146,6 +147,76 @@ const assertReportsOwned = async (db: DbHandle, reportIds: string[], ownerId: st
   }
 };
 
+/**
+ * Inserts a report and queues its creation (and its group links). Must run inside the native storage lock, which
+ * the callers hold: addReport (a new record every time) and saveAssessmentReport (one record per assessment).
+ */
+const insertReportUnlocked = async (
+  db: DbHandle,
+  ownerId: string,
+  reportId: string,
+  userName: string,
+  userEmail: string,
+  title: string,
+  answers: { questionId: number; text: string; points: number }[],
+  reportData: HealthMetrics,
+  groupIds?: string[]
+): Promise<void> => {
+  const currentDate = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+  const createdAt = new Date().toISOString();
+
+  // A report can only be put into groups its owner owns. Checked BEFORE anything is written so a
+  // refused group never leaves a half-saved report behind.
+  if (groupIds && groupIds.length > 0) {
+    await requireGroupOwnerSupport();
+    for (const groupId of groupIds) {
+      await assertGroupOwned(db, groupId, ownerId);
+    }
+  }
+
+  await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+  try {
+    const reportMutationId = Crypto.randomUUID();
+    await db.runAsync(
+      `INSERT INTO reports
+      (id, user_id, user_name, user_email, title, answers, report_data, date, created_at,
+       server_version, updated_at, sync_status, last_mutation_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      reportId, ownerId, userName, userEmail, title, JSON.stringify(answers),
+      JSON.stringify(reportData), currentDate, createdAt, createdAt,
+      ownerId === GUEST_OWNER_ID ? "local" : "pending",
+      ownerId === GUEST_OWNER_ID ? null : reportMutationId
+    );
+    await enqueueNativeMutation(db, ownerId, {
+      type: "report.create", mutationId: reportMutationId, id: reportId,
+      userName, userEmail: userEmail || null, title, answers, reportData: reportData as unknown as Record<string, unknown>,
+      date: currentDate, createdAt,
+    });
+
+    if (groupIds && groupIds.length > 0) {
+      for (const groupId of groupIds) {
+        const mutationId = Crypto.randomUUID();
+        await db.runAsync(
+          `INSERT INTO report_groups
+           (report_id, group_id, server_version, updated_at, sync_status, last_mutation_id)
+           VALUES (?, ?, 0, ?, ?, ?)`,
+          reportId, groupId, createdAt,
+          ownerId === GUEST_OWNER_ID ? "local" : "pending",
+          ownerId === GUEST_OWNER_ID ? null : mutationId
+        );
+        await enqueueNativeMutation(db, ownerId, {
+          type: "relationship.put", mutationId, reportId, groupId, expectedVersion: 0,
+        });
+      }
+    }
+    await db.execAsync("COMMIT");
+  } catch (error) {
+    await db.execAsync("ROLLBACK").catch(() => undefined);
+    throw error;
+  }
+  if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+};
+
 // Function to add a health report
 export const addReport = async (
   userId: string,
@@ -170,65 +241,81 @@ export const addReport = async (
     // argument remains for call-site compatibility but is never trusted as an owner assertion.
     const ownerId = await getCurrentOwnerId();
     const reportId = 'report_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // Generate a unique report ID
-    const currentDate = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
-    const createdAt = new Date().toISOString();
-
-    // A report can only be put into groups its owner owns. Checked BEFORE anything is written so a
-    // refused group never leaves a half-saved report behind.
-    if (groupIds && groupIds.length > 0) {
-      await requireGroupOwnerSupport();
-      for (const groupId of groupIds) {
-        await assertGroupOwned(db, groupId, ownerId);
-      }
-    }
-
-    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
-    try {
-      const reportMutationId = Crypto.randomUUID();
-      await db.runAsync(
-        `INSERT INTO reports
-        (id, user_id, user_name, user_email, title, answers, report_data, date, created_at,
-         server_version, updated_at, sync_status, last_mutation_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-        reportId, ownerId, userName, userEmail, title, JSON.stringify(answers),
-        JSON.stringify(reportData), currentDate, createdAt, createdAt,
-        ownerId === GUEST_OWNER_ID ? "local" : "pending",
-        ownerId === GUEST_OWNER_ID ? null : reportMutationId
-      );
-      await enqueueNativeMutation(db, ownerId, {
-        type: "report.create", mutationId: reportMutationId, id: reportId,
-        userName, userEmail: userEmail || null, title, answers, reportData: reportData as unknown as Record<string, unknown>,
-        date: currentDate, createdAt,
-      });
-
-      if (groupIds && groupIds.length > 0) {
-        for (const groupId of groupIds) {
-          const mutationId = Crypto.randomUUID();
-          await db.runAsync(
-            `INSERT INTO report_groups
-             (report_id, group_id, server_version, updated_at, sync_status, last_mutation_id)
-             VALUES (?, ?, 0, ?, ?, ?)`,
-            reportId, groupId, createdAt,
-            ownerId === GUEST_OWNER_ID ? "local" : "pending",
-            ownerId === GUEST_OWNER_ID ? null : mutationId
-          );
-          await enqueueNativeMutation(db, ownerId, {
-            type: "relationship.put", mutationId, reportId, groupId, expectedVersion: 0,
-          });
-        }
-      }
-      await db.execAsync("COMMIT");
-    } catch (error) {
-      await db.execAsync("ROLLBACK").catch(() => undefined);
-      throw error;
-    }
-    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+    await insertReportUnlocked(db, ownerId, reportId, userName, userEmail, title, answers, reportData, groupIds);
     return reportId;
   } catch (error) {
     console.error('Error adding report:', error);
     throw error;
   }
   });
+};
+
+export type AssessmentReportSave = {
+  /** The one report of the assessment session. */
+  id: string;
+  /** created: first save of this assessment; updated: saved again with different content; unchanged: nothing to write. */
+  outcome: "created" | "updated" | "unchanged";
+};
+
+/**
+ * Saves the report of ONE assessment session, at most once. The record id comes from the session (see
+ * assessmentSession.ts), so asking again - Back and Next on the Interests step, a double tap, a refresh - finds the
+ * record this assessment already has instead of making another one: unchanged content writes nothing and sends
+ * nothing, changed content brings that same record up to date. A different session always gets its own record.
+ * The check and the write happen under one storage lock, and the `reports.id` primary key backs them up.
+ */
+export const saveAssessmentReport = async (
+  sessionId: string,
+  userName: string,
+  userEmail: string,
+  title: string,
+  answers: { questionId: number; text: string; points: number }[],
+  reportData: HealthMetrics,
+  groupIds?: string[]
+): Promise<AssessmentReportSave> => {
+  if (isWeb) {
+    return webImpl().saveAssessmentReport(sessionId, userName, userEmail, title, answers, reportData, groupIds);
+  }
+  return withNativeReportStorageLock(async () => {
+  try {
+    const db = await waitForDatabase();
+    const ownerId = await getCurrentOwnerId();
+    const reportId = assessmentReportId(sessionId, ownerId);
+    if (!reportId) throw new ReportStorageError("not-allowed", "This assessment cannot be saved to History.");
+
+    const row = await db.getFirstAsync<any>(`SELECT * FROM reports WHERE id=? AND user_id=?`, reportId, ownerId);
+    if (!row) {
+      await insertReportUnlocked(db, ownerId, reportId, userName, userEmail, title, answers, reportData, groupIds);
+      return { id: reportId, outcome: "created" as const };
+    }
+    if (storedReportHoldsContent(row, { userName, userEmail: userEmail || null, title, answers, reportData })) {
+      return { id: reportId, outcome: "unchanged" as const };
+    }
+    // Same assessment, changed answers or name: the one record follows what the report now shows.
+    await updateReportRow(db, ownerId, row, reportId, { userName, answers, reportData });
+    return { id: reportId, outcome: "updated" as const };
+  } catch (error) {
+    console.error('Error saving assessment report:', error);
+    throw error;
+  }
+  });
+};
+
+/** Whether the current account already has the report of this assessment session. Never throws. */
+export const hasAssessmentReport = async (sessionId: unknown): Promise<boolean> => {
+  if (isWeb) return webImpl().hasAssessmentReport(sessionId);
+  try {
+    const db = await waitForDatabase();
+    const ownerId = await getCurrentOwnerId();
+    const reportId = assessmentReportId(sessionId, ownerId);
+    if (!reportId) return false;
+    const row = await db.getFirstAsync<{ ok: number }>(
+      `SELECT 1 AS ok FROM reports WHERE id=? AND user_id=?`, reportId, ownerId
+    );
+    return Boolean(row);
+  } catch {
+    return false;
+  }
 };
 
 export type ReportUpdateFields = Partial<{
@@ -240,6 +327,46 @@ export type ReportUpdateFields = Partial<{
   date: string;
 }>;
 
+/** Writes `changes` onto an existing report row and queues the update. Runs inside the native storage lock. */
+const updateReportRow = async (
+  db: DbHandle,
+  ownerId: string,
+  row: any,
+  reportId: string,
+  changes: ReportUpdateFields
+): Promise<void> => {
+  const mutationId = Crypto.randomUUID();
+  const expectedVersion = await getNativeExpectedVersion(
+    db, ownerId, reportId, Number(row.server_version ?? 0), "report.update"
+  );
+  const updatedAt = new Date().toISOString();
+  await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
+  try {
+    await db.runAsync(
+      `UPDATE reports SET user_name=?, user_email=?, title=?, answers=?, report_data=?, date=?,
+        updated_at=?, sync_status=?, last_mutation_id=? WHERE id=? AND user_id=?`,
+      changes.userName ?? row.user_name,
+      changes.userEmail !== undefined ? changes.userEmail ?? "" : row.user_email,
+      changes.title ?? row.title,
+      JSON.stringify(changes.answers ?? JSON.parse(row.answers)),
+      JSON.stringify(changes.reportData ?? JSON.parse(row.report_data)),
+      changes.date ?? row.date,
+      updatedAt,
+      ownerId === GUEST_OWNER_ID ? "local" : "pending",
+      ownerId === GUEST_OWNER_ID ? null : mutationId,
+      reportId, ownerId
+    );
+    await enqueueNativeMutation(db, ownerId, {
+      type: "report.update", mutationId, id: reportId, expectedVersion,
+      changes: changes as any,
+    });
+    await db.execAsync("COMMIT");
+  } catch (error) {
+    await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
+  }
+  if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+};
+
 export const updateReport = async (reportId: string, changes: ReportUpdateFields): Promise<void> => {
   if (isWeb) return webImpl().updateReport(reportId, changes);
   return withNativeReportStorageLock(async () => {
@@ -248,36 +375,7 @@ export const updateReport = async (reportId: string, changes: ReportUpdateFields
     const row = await db.getFirstAsync<any>(`SELECT * FROM reports WHERE id=? AND user_id=?`, reportId, ownerId);
     if (!row) throw new ReportStorageError("not-allowed", "This report is not available to the current account.");
     if (Object.keys(changes).length === 0) return;
-    const mutationId = Crypto.randomUUID();
-    const expectedVersion = await getNativeExpectedVersion(
-      db, ownerId, reportId, Number(row.server_version ?? 0), "report.update"
-    );
-    const updatedAt = new Date().toISOString();
-    await db.execAsync("BEGIN IMMEDIATE TRANSACTION");
-    try {
-      await db.runAsync(
-        `UPDATE reports SET user_name=?, user_email=?, title=?, answers=?, report_data=?, date=?,
-          updated_at=?, sync_status=?, last_mutation_id=? WHERE id=? AND user_id=?`,
-        changes.userName ?? row.user_name,
-        changes.userEmail !== undefined ? changes.userEmail ?? "" : row.user_email,
-        changes.title ?? row.title,
-        JSON.stringify(changes.answers ?? JSON.parse(row.answers)),
-        JSON.stringify(changes.reportData ?? JSON.parse(row.report_data)),
-        changes.date ?? row.date,
-        updatedAt,
-        ownerId === GUEST_OWNER_ID ? "local" : "pending",
-        ownerId === GUEST_OWNER_ID ? null : mutationId,
-        reportId, ownerId
-      );
-      await enqueueNativeMutation(db, ownerId, {
-        type: "report.update", mutationId, id: reportId, expectedVersion,
-        changes: changes as any,
-      });
-      await db.execAsync("COMMIT");
-    } catch (error) {
-      await db.execAsync("ROLLBACK").catch(() => undefined); throw error;
-    }
-    if (ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(ownerId);
+    await updateReportRow(db, ownerId, row, reportId, changes);
   });
 };
 
@@ -457,6 +555,8 @@ export const deleteReports = async (reportIds: string[]): Promise<void> => {
     if (result.changes === 0) {
       throw new Error("No reports were found for deletion");
     }
+    // An assessment whose report was just deleted goes on under a new identity (see assessmentSession.ts).
+    announceReportsRemoved(scope.ownerId, rows.map((row) => row.id));
     if (scope.ownerId !== GUEST_OWNER_ID) notifyLocalReportMutation(scope.ownerId);
   } catch (error) {
     console.error("Error deleting reports:", error);
