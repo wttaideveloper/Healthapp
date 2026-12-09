@@ -85,3 +85,6 @@ coverage/
 
 # Kotlin compiler daemon crash logs (generated; two old ones are still tracked and can be untracked with git rm --cached)
 android/.kotlin/
+
+# Output of "eas build:inspect --output ./eas-inspect": a full generated copy of the project
+/eas-inspect/
