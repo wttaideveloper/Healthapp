@@ -10,6 +10,8 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
+import type { DrawerScreenProps } from "@react-navigation/drawer";
+import type { DrawerParamList } from "../navigation/DrawerNavigator";
 import * as ImagePicker from "expo-image-picker";
 // This screen only ever runs on web, so it imports the web service by name: TypeScript resolves the plain
 // "reportService" to the native file (a different saveSettings argument order), which hid a swapped call.
@@ -50,7 +52,7 @@ const toPersistentLogoUri = async (uri: string): Promise<string> => {
 
 const ReportSettingsWeb: React.FC = () => {
   const { t } = useTranslation();
-  const navigation = useNavigation();
+  const navigation = useNavigation<DrawerScreenProps<DrawerParamList, "ReportSettings">["navigation"]>();
   const route = useRoute();
   // The edited values live in this route's draft, not component state, and `dirty` marks unsaved
   // edits. Saved settings used to be reloaded on every focus, which threw away unsaved edits each
@@ -203,7 +205,7 @@ const ReportSettingsWeb: React.FC = () => {
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel={t("Fs_Close")}
-          onPress={() => goBackOrFallback(navigation as any, { name: "Main" })}
+          onPress={() => goBackOrFallback(navigation, { name: "Main" })}
           style={styles.closeButton}
         >
           <Text style={styles.closeButtonText}>{t("Fs_Close")}</Text>

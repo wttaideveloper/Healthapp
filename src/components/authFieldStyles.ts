@@ -1,6 +1,11 @@
 import { Platform, type TextStyle } from "react-native";
 
-/** Hide the inner input outline so only the field box (email, or password + eye) shows the ring. */
+/**
+ * Hide the inner input outline so only the field box (email, or password + eye) shows the ring.
+ *
+ * `outlineStyle: "none"` is plain CSS that react-native-web passes through, but React Native's TextStyle only allows
+ * "solid" | "dotted" | "dashed" for it, so the web object is widened here, once, and only when Platform.OS is "web".
+ */
 export const authInnerInputStyle = Platform.OS === "web"
   ? ({ outlineWidth: 0, outlineStyle: "none" } as unknown as TextStyle)
   : {};

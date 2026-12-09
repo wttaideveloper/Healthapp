@@ -10,8 +10,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { icons } from "../components/images";
-import { DrawerScreenProps } from "@react-navigation/drawer";
-import { DrawerParamList, StackParamList } from "../navigation/DrawerNavigator";
+import { StackParamList } from "../navigation/DrawerNavigator";
 import { StackNavigationProp } from "@react-navigation/stack";
 import {
   useFocusEffect,
@@ -28,11 +27,9 @@ import {
   getAllReports,
   getTotalReportCount,
 } from "../components/utils/reportService";
-import { HealthReport } from "../components/utils/types";
+import { HealthMetrics, HealthReport } from "../components/utils/types";
 import FilterModal from "../components/filterModal";
 import { useTranslation } from "react-i18next";
-import UpgradeModal from "../components/upgradeModal";
-import { verifySubscriptionStatus } from "../components/utils/purchase";
 import { useDirection } from "../components/utils/rtl";
 import { notify } from "../components/utils/notify";
 import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
@@ -109,7 +106,7 @@ type GroupRow = {
   name: string;
   report_count: number | string;
   created_at?: string;
-  [column: string]: any;
+  [column: string]: unknown;
 };
 
 // The screen takes no props (it reads navigation and route through hooks); NavigationProps types that navigation object, it is not
@@ -123,8 +120,6 @@ const HistoryScreen: React.FC = () => {
   const draftKey = route.key;
   useDiscardDraftWhenRouteRemoved(navigation, draftKey);
   const [isModalVisible, setModalVisible] = React.useState(false);
-  const [isUpgradeModalVisible, setIsUpgradeModalVisible] =
-    React.useState(false);
   const [isGroupModalVisible, setIsGroupModalVisible] = useRouteDraft(draftKey, "isGroupModalVisible", false);
   const [isNewGroupPressed, setIsNewGroupPressed] = useRouteDraft(draftKey, "isNewGroupPressed", false);
   const [newGroupName, setNewGroupName] = useRouteDraft(draftKey, "newGroupName", "");
@@ -272,7 +267,6 @@ const HistoryScreen: React.FC = () => {
   };
   const [tab, setTab] = useRouteDraft(draftKey, "tab", "List");
   const [isSelectAll, setIsSelectAll] = useRouteDraft(draftKey, "isSelectAll", false);
-  const [isSelectAllGroup, setIsSelectAllGroup] = useRouteDraft(draftKey, "isSelectAllGroup", false);
   const [selectedGroupIdsToDelete, setSelectedGroupIdsToDelete] =
     useRouteDraft<string[]>(draftKey, "selectedGroupIdsToDelete", NO_IDS);
   const [groupsArray, setGroupsArray] = React.useState<GroupRow[]>([]);
@@ -326,7 +320,6 @@ const HistoryScreen: React.FC = () => {
   const [page, setPage] = React.useState(0);
   const [isLoadingMore, setIsLoadingMore] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(true);
-  const [hasMoreData, setHasMoreData] = React.useState(true);
   const limit = 10;
 
   // Returning to History (or changing the tab or a filter) starts with nothing selected. The first
@@ -449,7 +442,7 @@ const HistoryScreen: React.FC = () => {
       if (startedFor !== ownerKeyRef.current) return;
       // F7: Removed log of group list contents (may contain group names, counts — not needed in production)
 
-      setGroupsArray(res as any[]);
+      setGroupsArray(res);
       setGroupsError(null);
       setGroupsLoaded(true);
     } catch (error) {
@@ -806,7 +799,7 @@ const HistoryScreen: React.FC = () => {
   const inGroupTab = tab == "Group";
   const selectedCount = inGroupTab ? selectedGroupIdsToDelete.length : selectedReportIds.length;
   const allSelected = inGroupTab
-    ? visibleGroups.length > 0 && visibleGroups.every((group: any) => selectedGroupIdsToDelete.includes(group.id))
+    ? visibleGroups.length > 0 && visibleGroups.every((group) => selectedGroupIdsToDelete.includes(group.id))
     : reports.length > 0 && reports.every((report) => selectedReportIds.includes(report.id));
   const cancelSelection = () => {
     setIsSelectAll(false);
@@ -917,7 +910,7 @@ const HistoryScreen: React.FC = () => {
   const reportEntries =
     tab == "List"
       ? reports.map((val) => {
-          const reportDetails = safeJsonParse<any>(val.report_data, {});
+          const reportDetails = safeJsonParse<Partial<HealthMetrics>>(val.report_data, {});
           const answersArray = safeJsonParse<any[]>(val.answers, []);
           // F7: Removed log containing complete reportDetails (sensitive health information)
           const open = () => navigateToReport(reportDetails, answersArray, val.id, val.date);
@@ -1553,7 +1546,7 @@ const HistoryScreen: React.FC = () => {
                     : t("historyNoGroupMatchTitle", { defaultValue: "No matching groups" })}
                 </HText>
               ) : (
-                existingGroupMatches.map((val: any, index: number) => {
+                existingGroupMatches.map((val, index) => {
                   const chosen = isSelectedGroupToAddAReport(val.id);
                   return (
                     <Pressable
@@ -1687,7 +1680,7 @@ const HistoryScreen: React.FC = () => {
                   <HText style={{ fontSize: 16, fontWeight: "700", color: historyColors.navy }}>{option.title}</HText>
                   <HText style={{ fontSize: 13, color: historyColors.muted, lineHeight: 19 }}>{option.body}</HText>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={historyColors.faint} style={flipIcon as any} />
+                <Ionicons name="chevron-forward" size={18} color={historyColors.faint} style={flipIcon} />
               </Pressable>
             ))}
           </View>

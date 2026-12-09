@@ -143,7 +143,7 @@ const GroupCard: React.FC<GroupCardProps> = ({
           })}
         >
           <HText style={{ fontSize: 14, fontWeight: "600", color: historyColors.brand }}>{t("Hs_View")}</HText>
-          <Ionicons name="chevron-forward" size={16} color={historyColors.brand} style={flipIcon as any} />
+          <Ionicons name="chevron-forward" size={16} color={historyColors.brand} style={flipIcon} />
         </Pressable>
       </View>
     </View>

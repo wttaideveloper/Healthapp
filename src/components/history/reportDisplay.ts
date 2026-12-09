@@ -67,7 +67,8 @@ const bloodPressureOf = (details: Record<string, unknown>): string | null => {
 
 const glucoseOf = (details: Record<string, unknown>): GlucoseChip[] => {
   try {
-    return glucoseReadingsForReport(details as any).map((reading) => ({
+    // `details` is stored JSON (older reports lack fields); glucoseReadingsForReport checks the type of every field it reads.
+    return glucoseReadingsForReport(details as Parameters<typeof glucoseReadingsForReport>[0]).map((reading) => ({
       measurement: reading.measurement,
       value: reading.value,
       unit: reading.unit,

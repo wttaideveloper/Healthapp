@@ -1,7 +1,7 @@
 // Run with: node --test src/components/utils/glucoseStatus.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyGlucose, glucoseReadingFromReport, glucoseStatusForReport } from "./glucoseStatus.ts";
+import { classifyGlucose, glucoseReadingFromReport, glucoseReadingsForReport, glucoseStatusForReport } from "./glucoseStatus.ts";
 import { MG_DL_PER_MMOL_L } from "./assessmentRanges.ts";
 
 /** A report's glucose fields, as the assessment form submits them (and History/Group pass them on). */
@@ -228,4 +228,64 @@ test("the meal state is read as the boolean the form stores", () => {
   assert.equal(glucoseStatusForReport({ ...mgReport("150", true), fasting: undefined }), "normal", "no meal state: after a meal");
   assert.equal(glucoseStatusForReport({ ...mgReport("150", true), fasting: null }), "normal");
   assert.equal(glucoseStatusForReport(mgReport("150", true)), "high");
+});
+
+/* ------------------------------------------------------------------ separate fasting and after-meal readings (report screen, History, PDF) */
+
+test("fasting and after-meal readings are each classified by their own meal state", () => {
+  assert.deepEqual(
+    glucoseReadingsForReport({ selectedGlucoseUnit: "mg/dL", bloodGlucoseFasting: "135", bloodGlucosePostMeal: "150", age: "35" }),
+    [
+      { measurement: "fasting", value: "135", unit: "mg/dL", status: "high" }, // fasting: high above 130
+      { measurement: "postMeal", value: "150", unit: "mg/dL", status: "normal" }, // after a meal: high only from 180
+    ]
+  );
+  // The legacy single-reading meal flag does not change readings that carry their own meal state.
+  assert.deepEqual(
+    glucoseReadingsForReport({ selectedGlucoseUnit: "mg/dL", bloodGlucoseFasting: "95", bloodGlucosePostMeal: "190", fasting: false, age: "35" }).map((reading) => reading.status),
+    ["normal", "high"]
+  );
+});
+
+test("mmol/L readings keep their decimals and unit, and are compared as mg/dL", () => {
+  assert.deepEqual(
+    glucoseReadingsForReport({ selectedGlucoseUnit: "mmol/L", bloodGlucoseFasting: "7.3", bloodGlucosePostMeal: "3.9", age: "35" }),
+    [
+      { measurement: "fasting", value: "7.3", unit: "mmol/L", status: "high" }, // 131.4 mg/dL
+      { measurement: "postMeal", value: "3.9", unit: "mmol/L", status: "normal" }, // 70.2 mg/dL, not 3 mmol/L
+    ]
+  );
+});
+
+test("a child's fasting reading uses the under-13 limit", () => {
+  assert.equal(glucoseReadingsForReport({ bloodGlucoseFasting: "150", age: "10" })[0]?.status, "normal");
+  assert.equal(glucoseReadingsForReport({ bloodGlucoseFasting: "150", age: "13" })[0]?.status, "high");
+});
+
+test("only the readings that were entered are returned, and none gives no reading and no status", () => {
+  assert.deepEqual(glucoseReadingsForReport({ bloodGlucoseFasting: "", bloodGlucosePostMeal: "190" }).map((reading) => [reading.measurement, reading.status]), [["postMeal", "high"]]);
+  assert.deepEqual(glucoseReadingsForReport({ bloodGlucoseFasting: "88", bloodGlucosePostMeal: "" }).map((reading) => [reading.measurement, reading.status]), [["fasting", "normal"]]);
+  for (const fields of [
+    {},
+    { bloodGlucoseFasting: "", bloodGlucosePostMeal: "" },
+    { bloodGlucoseFasting: "abc", bloodGlucosePostMeal: "0" },
+    { bloodGlucoseFasting: null, bloodGlucosePostMeal: null },
+    { bloodGlucose: "NA" },
+    { bloodGlucose: "" },
+  ]) {
+    assert.deepEqual(glucoseReadingsForReport(fields), [], JSON.stringify(fields));
+  }
+});
+
+test("a report saved before the split holds one reading, which keeps its meal state", () => {
+  assert.deepEqual(glucoseReadingsForReport(mgReport("95", true)), [{ measurement: "fasting", value: "95", unit: "mg/dL", status: "normal" }]);
+  assert.deepEqual(glucoseReadingsForReport(mgReport("190", false)), [{ measurement: "postMeal", value: "190", unit: "mg/dL", status: "high" }]);
+  assert.deepEqual(glucoseReadingsForReport(mmolReport("3", "9", true)), [{ measurement: "fasting", value: "3.9", unit: "mmol/L", status: "normal" }]);
+  // No meal state was stored: the reading is shown as it is, and classified as after a meal (the same as glucoseStatusForReport).
+  assert.deepEqual(
+    glucoseReadingsForReport({ selectedGlucoseUnit: "mg/dL", bloodGlucose_mg: "150" }),
+    [{ measurement: "unspecified", value: "150", unit: "mg/dL", status: "normal" }]
+  );
+  // The oldest records only have the plain `bloodGlucose` text.
+  assert.deepEqual(glucoseReadingsForReport({ bloodGlucose: "110", fasting: false }), [{ measurement: "postMeal", value: "110", unit: "mg/dL", status: "normal" }]);
 });

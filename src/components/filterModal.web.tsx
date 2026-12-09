@@ -1,4 +1,5 @@
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import type { ViewStyle } from "react-native";
 import React, { SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Ionicons } from "@expo/vector-icons";
@@ -264,7 +265,8 @@ const FilterModalWeb: React.FC<FilterModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     // The overlay is portaled to document.body, so fixed positioning keeps it viewport-bound.
-    position: "fixed" as any,
+    // react-native-web passes `fixed` through as CSS; React Native's ViewStyle["position"] does not list it (this file is web-only).
+    position: "fixed" as unknown as ViewStyle["position"],
     top: 0,
     right: 0,
     bottom: 0,

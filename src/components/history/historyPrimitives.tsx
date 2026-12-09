@@ -523,7 +523,7 @@ export const PageHeader: React.FC<{
           hitSlop={8}
           style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingVertical: 4 }}
         >
-          <Ionicons name="chevron-back" size={18} color={historyColors.brand} style={flipIcon as any} />
+          <Ionicons name="chevron-back" size={18} color={historyColors.brand} style={flipIcon} />
           <HText style={{ color: historyColors.brand, fontSize: 15, fontWeight: "500" }}>{backLabel}</HText>
         </Pressable>
       ) : null}

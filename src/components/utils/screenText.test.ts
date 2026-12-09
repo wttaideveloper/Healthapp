@@ -17,7 +17,11 @@ const sources = (directory: string): string[] =>
   });
 
 /** Product and plan names are the same in every language. */
-const PRODUCT_NAMES = new Set(["Health Age Pro", "Health Age", "Health Expo Resources", "HealthAge", "PRO", "Pro"]);
+const PRODUCT_NAMES = new Set([
+  "Health Age Pro", "Health Age", "Health Expo Resources", "HealthAge", "PRO", "Pro",
+  // The company wordmark in the printable header is set on two lines ("Health Expo" over "RESOURCES"): a logotype, not prose.
+  "Health Expo", "RESOURCES",
+]);
 
 /** Props whose string value a person reads or hears. */
 const READ_PROPS = new Set(["placeholder", "accessibilityLabel", "accessibilityHint", "aria-label", "label"]);

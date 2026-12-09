@@ -169,9 +169,7 @@ const GroupDetailsScreen: React.FC = () => {
     "selectedReportIds",
     NO_IDS
   );
-  const [selectedReportId, setSelectedReportId] = React.useState("");
   const [filterModalVisible, setFilterModalVisible] = useRouteDraft(draftKey, "filterModalVisible", false);
-  const [isDeletePressed, setIsDeletePressed] = useRouteDraft(draftKey, "isDeletePressed", false);
   const handleSelectAllToggle = (reports: { id: string }[]) => {
     setSelectedReportIds(reports.map((report) => report.id));
   };
@@ -210,12 +208,6 @@ const GroupDetailsScreen: React.FC = () => {
       setIsSelectAll(false);
       getReportsOfAGroup();
     }
-  };
-  const deleteItemByArrayOfId = (ArrayId: any) => {
-    removeFromGroup(ArrayId);
-  };
-  const deleteItemById = (id: any) => {
-    removeFromGroup([id]);
   };
   const isSelected = (reportId: string) => selectedReportIds.includes(reportId);
 
@@ -285,6 +277,9 @@ const GroupDetailsScreen: React.FC = () => {
 
   // The rows both views draw (cards or table), built once so they cannot drift apart.
   const reportEntries = reportsArray.map((val) => {
+    // Stored report_data is untyped JSON, and reports saved by older app versions lack fields that StackParamList["ReportScreen"]
+    // declares as required (fasting, the glucose and unit fields). It is passed on exactly as stored, like HistoryScreen does:
+    // typing it would force defaults, and e.g. an absent `fasting` or split-glucose field means something different from "" / false.
     const reportDetails = safeJsonParse<any>(val.report_data, {});
     const answersArray = safeJsonParse<any[]>(val.answers, []);
     const open = () =>
@@ -550,10 +545,7 @@ const GroupDetailsScreen: React.FC = () => {
             label={t("historyRemoveFromGroup", { defaultValue: "Remove from group" })}
             disabled={selectedReportIds.length === 0}
             onPress={() => {
-              if (selectedReportIds.length > 0) {
-                toggleModal();
-                setIsDeletePressed(true);
-              }
+              if (selectedReportIds.length > 0) toggleModal();
             }}
             style={layoutWidth >= 520 ? { flexGrow: 0, flexBasis: 200 } : undefined}
           />
@@ -570,20 +562,12 @@ const GroupDetailsScreen: React.FC = () => {
         })}
         confirmLabel={t("historyRemoveAction", { defaultValue: "Remove" })}
         cancelLabel={t("Hs_Cancel")}
-        onCancel={() => {
-          setIsDeletePressed(false);
-          toggleModal();
-        }}
+        onCancel={toggleModal}
         onConfirm={() => {
-          if (isSelectAll) {
-            deleteItemByArrayOfId(selectedReportIds);
-            setIsDeletePressed(false);
-            toggleModal();
-          } else {
-            deleteItemById(selectedReportId);
-            setIsDeletePressed(false);
-            toggleModal();
-          }
+          // Every ticked report leaves the group ("select all" ticks them all). This used to remove a single, never-set id
+          // ("") when select-all was off, so ticking individual reports removed nothing.
+          removeFromGroup(selectedReportIds);
+          toggleModal();
         }}
       />
 

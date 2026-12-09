@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
+import { authInnerInputStyle } from "../authFieldStyles";
 
 /**
  * Visual constants shared by the History screens (History, Group details) and the filter dialog.
@@ -69,7 +70,7 @@ export const columnsForWidth = (width: number): 1 | 2 | 3 => (width >= 980 ? 3 :
 /** A soft elevation. RN Web takes a CSS box-shadow; native takes shadow props / elevation. */
 export const softShadow: ViewStyle =
   Platform.OS === "web"
-    ? ({ boxShadow: "0 1px 2px rgba(16, 42, 67, 0.06), 0 6px 18px rgba(16, 42, 67, 0.06)" } as any)
+    ? { boxShadow: "0 1px 2px rgba(16, 42, 67, 0.06), 0 6px 18px rgba(16, 42, 67, 0.06)" }
     : {
         shadowColor: "#102A43",
         shadowOffset: { width: 0, height: 2 },
@@ -81,7 +82,7 @@ export const softShadow: ViewStyle =
 /** A slightly stronger elevation for floating bars and dialogs. */
 export const raisedShadow: ViewStyle =
   Platform.OS === "web"
-    ? ({ boxShadow: "0 -4px 20px rgba(16, 42, 67, 0.10)" } as any)
+    ? { boxShadow: "0 -4px 20px rgba(16, 42, 67, 0.10)" }
     : {
         shadowColor: "#102A43",
         shadowOffset: { width: 0, height: -2 },
@@ -91,4 +92,4 @@ export const raisedShadow: ViewStyle =
       };
 
 /** Removes the browser's focus outline from a TextInput that draws its own focus ring. */
-export const noOutline: TextStyle = Platform.OS === "web" ? ({ outlineWidth: 0, outlineStyle: "none" } as any) : {};
+export const noOutline: TextStyle = authInnerInputStyle;

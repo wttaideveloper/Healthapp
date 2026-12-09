@@ -138,7 +138,7 @@ const GroupTable: React.FC<{
           {wide ? (
             <HText style={{ fontSize: 14, fontWeight: "600", color: historyColors.brand }}>{t("Hs_View")}</HText>
           ) : null}
-          <Ionicons name="chevron-forward" size={wide ? 16 : 20} color={historyColors.brand} style={flipIcon as any} />
+          <Ionicons name="chevron-forward" size={wide ? 16 : 20} color={historyColors.brand} style={flipIcon} />
         </Pressable>
       </>
     ),

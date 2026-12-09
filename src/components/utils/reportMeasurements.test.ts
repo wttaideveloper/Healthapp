@@ -143,10 +143,14 @@ test("screen: nothing cuts the weight, height or glucose reading to a whole numb
   assert.equal(countOf(reportScreen, "checkGlucoseLevel"), 0, "the glucose rules live in utils/glucoseStatus.ts, once");
 });
 
-test("screen: the glucose status comes from the shared classification and is not guessed when there is no reading", () => {
-  assert.equal(countOf(reportScreen, "glucoseStatusForReport(reportData)"), 1);
-  assert.match(reportScreen, /const glucoseNeedsAttention = bloodGlucoseStatus === "low" \|\| bloodGlucoseStatus === "high";/);
-  assert.doesNotMatch(reportScreen, /bloodGlucoseStatus !== "normal"/, "a missing reading (null) must not count as needing attention");
+test("screen: each glucose status comes from the shared classification and is not guessed when there is no reading", () => {
+  // The report holds up to two readings (fasting and after a meal), each classified in utils/glucoseStatus.ts with its own meal state.
+  assert.equal(countOf(reportScreen, "glucoseReadingsForReport(reportData)"), 1);
+  // Only a reading classified "low" or "high" gets a recommendation. No reading gives an empty list, which is not "needs attention".
+  assert.match(reportScreen, /glucoseReadings\s*\.filter\(\(reading\) => reading\.status === "low" \|\| reading\.status === "high"\)/);
+  assert.match(reportScreen, /const glucoseNeedsAttention = glucoseRecommendations\.length > 0;/);
+  assert.doesNotMatch(reportScreen, /glucoseStatusForReport\(/, "the single-reading status is no longer used by the report screen");
+  assert.doesNotMatch(reportScreen, /bloodGlucoseStatus !== "normal"/, "a missing reading must not count as needing attention");
 });
 
 test("the screens that pass the measurements on do not cut them either", () => {
