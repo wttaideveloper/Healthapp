@@ -8,7 +8,27 @@
  * leading "-" that is not a plain number) are prefixed with an apostrophe so user-entered
  * text such as a name cannot become a formula when the file is opened in Excel/Sheets.
  */
+/**
+ * A cell Excel must keep as TEXT. Excel turns "2026-12-08" into a date value and, in a default-width column, shows
+ * "########" instead of the date. Written as ="2026-12-08" it stays text, so it is shown (clipped at the column edge
+ * like any other text) and never replaced by hashes. Only built by textDateCell below, from a validated date: text a
+ * person typed never gets this treatment and still goes through the formula neutralizing in escapeCsvField.
+ */
+export class SpreadsheetTextCell {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+/** A stored YYYY-MM-DD date as a text cell; anything else (empty, unexpected) is returned as it is. */
+export const textDateCell = (value: string | null | undefined): SpreadsheetTextCell | string =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new SpreadsheetTextCell(value) : value ?? "";
+
 export const escapeCsvField = (input: unknown): string => {
+  if (input instanceof SpreadsheetTextCell) {
+    return `"=""${input.text.replace(/"/g, '""')}"""`;
+  }
   let value: string;
   if (input === null || input === undefined) {
     value = "";
@@ -84,7 +104,7 @@ export const buildReportRows = (reports: StoredReportRow[]): Record<string, any>
       "User Name": report.user_name ?? "",
       "User Email": report.user_email ?? "",
       "Report Title": report.title ?? "",
-      Date: report.date ?? "",
+      Date: textDateCell(report.date),
       ...metrics,
     };
   });

@@ -6,6 +6,7 @@ import {
   buildReportRows,
   escapeCsvField,
   generateCSV,
+  textDateCell,
 } from "./csvGenerator.ts";
 
 test("escapes commas, quotes and line breaks", () => {
@@ -32,6 +33,14 @@ test("neutralizes spreadsheet formulas but keeps negative numbers", () => {
   assert.equal(escapeCsvField("@cmd"), "'@cmd");
   assert.equal(escapeCsvField("-cmd"), "'-cmd");
   assert.equal(escapeCsvField("-12"), "-12");
+});
+
+test("a stored date is written as a text cell so Excel shows it instead of ########", () => {
+  assert.equal(escapeCsvField(textDateCell("2026-12-08")), '"=""2026-12-08"""');
+  assert.equal(textDateCell("not a date"), "not a date");
+  assert.equal(textDateCell(null), "");
+  const csv = generateCSV(buildReportRows([{ id: "r1", date: "2026-12-08", report_data: "{}" }]));
+  assert.ok(csv.split("\r\n")[1].includes('"=""2026-12-08"""'));
 });
 
 test("generateCSV returns empty string for no rows", () => {

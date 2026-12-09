@@ -11,6 +11,11 @@ interface ButtonProps {
   onPress?: () => void;
   type?: string;
   disabled?: boolean;
+  /**
+   * Shows the pale "not selected" look WITHOUT disabling the button (used by the History List/Group tabs).
+   * `disabled` also switches the touch area off, so only the label text, which has its own onPress, responded.
+   */
+  inactive?: boolean;
 }
 
 const Button: React.FC<ButtonProps> = ({
@@ -19,6 +24,7 @@ const Button: React.FC<ButtonProps> = ({
   onPress,
   type,
   disabled = false,
+  inactive = false,
 }) => {
   const textStyle = {
     ...styles.defaultText,
@@ -169,7 +175,7 @@ const Button: React.FC<ButtonProps> = ({
     return (
       <TouchableOpacity onPress={onPress} disabled={disabled} style={{flex:1}}>
         <LinearGradient
-          colors={disabled ? ["white", "white"] : ["#0F9AD1", "#2D579D"]}
+          colors={disabled || inactive ? ["white", "white"] : ["#0F9AD1", "#2D579D"]}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={[
@@ -179,7 +185,7 @@ const Button: React.FC<ButtonProps> = ({
               flexDirection: "row",
               // flex: 1,
               borderWidth:1,
-              borderColor: disabled ? "#C8C9CC" : "white",
+              borderColor: disabled || inactive ? "#C8C9CC" : "white",
               justifyContent: "center",
               alignItems: "center",
             },
@@ -189,7 +195,7 @@ const Button: React.FC<ButtonProps> = ({
           <Font
            onPress={onPress}
             text={title}
-            style={{ color: disabled ? "black" : "white", fontWeight: "medium" }}
+            style={{ color: disabled || inactive ? "black" : "white", fontWeight: "medium" }}
           ></Font>
         </LinearGradient>
       </TouchableOpacity>

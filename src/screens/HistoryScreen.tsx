@@ -1019,7 +1019,8 @@ const HistoryScreen: React.FC = () => {
         <Button
           title="Hs_List"
           style={{ padding: 5 }}
-          disabled={tab == "Group" ? true : false}
+          // `inactive`, not `disabled`: the unselected tab must look pale but stay clickable over its whole box.
+          inactive={tab == "Group"}
           onPress={() => {
             setTab("List");
             if (tab == "Group") {
@@ -1035,7 +1036,7 @@ const HistoryScreen: React.FC = () => {
               setIsSelectAll(false);
             }
           }}
-          disabled={tab == "List" ? true : false}
+          inactive={tab == "List"}
           title="Hs_Group"
           style={{ padding: 5 }}
         ></Button>
