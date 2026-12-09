@@ -1,18 +1,17 @@
-import {
-  Image,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import React, { SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import Button from "./Button";
-import { icons } from "./images";
-import Font from "./CustomisedFont";
-import CheckBox from "./checkbox";
+import { Ionicons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
+import { ActionButton, FilterSection as Section, HText } from "./history/historyPrimitives";
+import {
+  DIALOG_CENTERED_MIN_WIDTH,
+  historyColors,
+  historyFontFamily,
+  historyRadius,
+  noOutline,
+} from "./history/historyTheme";
+import { countActiveFilters } from "./history/reportDisplay";
 
 type FilterModalProps = {
   isModalVisible: boolean;
@@ -45,9 +44,10 @@ const dateFieldStyle: React.CSSProperties = {
   border: "none",
   background: "transparent",
   fontSize: 14,
-  color: "#8d929d",
+  color: historyColors.ink,
   width: "100%",
   minWidth: 0,
+  minHeight: 44,
   outline: "none",
   fontFamily: "inherit",
 };
@@ -65,6 +65,9 @@ const FilterModalWeb: React.FC<FilterModalProps> = ({
   setToDate,
 }) => {
   const { t } = useTranslation();
+  const { width } = useWindowDimensions();
+  const centered = width >= DIALOG_CENTERED_MIN_WIDTH;
+  const activeCount = countActiveFilters({ name: filterName, gender: filterGender, fromDate, toDate });
 
   React.useEffect(() => {
     if (!isModalVisible) return;
@@ -92,52 +95,68 @@ const FilterModalWeb: React.FC<FilterModalProps> = ({
 
   return createPortal(
     (
-      <View style={styles.overlay}>
-        <TouchableOpacity style={StyleSheet.absoluteFill} onPress={toggleModal} />
-        <View style={styles.sheet}>
+      <View style={[styles.overlay, centered ? styles.overlayCentered : styles.overlaySheet]}>
+        {/* The dimmed area: a tap closes the dialog. Not a tab stop (the Close button and Escape are). */}
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={toggleModal} />
+        <View
+          accessibilityRole="none"
+          style={[styles.sheet, centered ? styles.sheetCentered : styles.sheetBottom]}
+        >
+          <View style={styles.header}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <HText accessibilityRole="header" style={{ fontSize: 20, fontWeight: "700", color: historyColors.navy }}>
+                {t("Fs_Filter")}
+              </HText>
+              <HText style={{ fontSize: 13.5, color: historyColors.muted, lineHeight: 20 }}>
+                {activeCount > 0
+                  ? t("historyFiltersActive", { number: activeCount, defaultValue: "{{number}} filter(s) applied" })
+                  : t("historyFilterHint", { defaultValue: "Narrow the list by name, date or gender." })}
+              </HText>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("Fs_Close")}
+              onPress={toggleModal}
+              hitSlop={8}
+              style={(state) => [styles.closeButton, state.pressed ? { opacity: 0.7 } : null]}
+            >
+              <Ionicons name="close" size={20} color={historyColors.body} />
+            </Pressable>
+          </View>
+
           <ScrollView
-            style={styles.modalContent}
-            contentContainerStyle={styles.modalContentContainer}
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
           >
-            <View style={styles.header}>
-              <Font
-                text="Fs_Filter"
-                style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
-              />
-              <TouchableOpacity onPress={toggleModal} style={styles.closeRow}>
-                <Font
-                  text="Fs_Close"
-                  style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-                />
-                <Image source={icons.close} style={{ width: 25, height: 25 }} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.card}>
-              <Font
-                text="Is_Name"
-                style={{ color: "#8d929d", fontSize: 12, fontWeight: 500 }}
-              />
-              <View style={styles.pill}>
+            <Section icon="person-outline" label={t("Is_Name")}>
+              <View style={[styles.field, filterName ? styles.fieldActive : null]}>
+                <Ionicons name="search-outline" size={17} color={historyColors.muted} />
                 <TextInput
                   value={filterName}
                   onChangeText={setFilterName}
                   placeholder={t("enterName")}
-                  placeholderTextColor="#8d929d"
-                  style={styles.nameInput}
+                  placeholderTextColor={historyColors.faint}
+                  accessibilityLabel={t("Is_Name")}
+                  style={[styles.nameInput, noOutline]}
                 />
+                {filterName ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("historyClearSearch", { defaultValue: "Clear search" })}
+                    hitSlop={8}
+                    onPress={() => setFilterName("")}
+                  >
+                    <Ionicons name="close-circle" size={18} color={historyColors.faint} />
+                  </Pressable>
+                ) : null}
               </View>
-            </View>
+            </Section>
 
-            <View style={styles.card}>
-              <Font
-                text="Fs_Date"
-                style={{ color: "#8d929d", fontSize: 12, fontWeight: 500 }}
-              />
+            <Section icon="calendar-outline" label={t("Fs_Date")}>
               <View style={styles.dateRow}>
-                <View style={styles.datePill}>
-                  <Image source={icons.calendar} style={{ width: 15, height: 16 }} />
+                <View style={[styles.field, styles.dateField, fromDate ? styles.fieldActive : null]}>
+                  <Ionicons name="calendar-outline" size={17} color={historyColors.muted} />
                   {React.createElement("input", {
                     type: "date",
                     value: ymd(fromDate),
@@ -147,8 +166,15 @@ const FilterModalWeb: React.FC<FilterModalProps> = ({
                     "aria-label": t("Fs_From"),
                   })}
                 </View>
-                <View style={[styles.datePill, !fromDate ? styles.datePillDisabled : null]}>
-                  <Image source={icons.calendar} style={{ width: 15, height: 16 }} />
+                <View
+                  style={[
+                    styles.field,
+                    styles.dateField,
+                    toDate ? styles.fieldActive : null,
+                    !fromDate ? styles.fieldDisabled : null,
+                  ]}
+                >
+                  <Ionicons name="calendar-outline" size={17} color={historyColors.muted} />
                   {React.createElement("input", {
                     type: "date",
                     value: ymd(toDate),
@@ -161,49 +187,72 @@ const FilterModalWeb: React.FC<FilterModalProps> = ({
                       cursor: fromDate ? "pointer" : "not-allowed",
                     },
                     "aria-label": t("Fs_To"),
-                    title: fromDate ? undefined : "Select From Date First",
+                    title: fromDate
+                      ? undefined
+                      : t("historySelectFromFirst", { defaultValue: "Select From Date First" }),
                   })}
                 </View>
               </View>
-            </View>
+              {!fromDate ? (
+                <HText style={{ fontSize: 12.5, color: historyColors.muted }}>
+                  {t("historySelectFromFirst", { defaultValue: "Select From Date First" })}
+                </HText>
+              ) : null}
+            </Section>
 
-            <View style={styles.card}>
-              <Font
-                text="gender"
-                style={{ color: "#8d929d", fontSize: 12, fontWeight: 500 }}
-              />
+            <Section icon="male-female-outline" label={t("gender")}>
               <View style={styles.genderRow}>
-                <CheckBox
-                  value={filterGender === "male"}
-                  setValue={() => setFilterGender("male")}
-                />
-                <Font text="male" style={{ color: "#262F40", fontSize: 12 }} />
+                {(["male", "female"] as const).map((option) => {
+                  const selected = filterGender === option;
+                  return (
+                    <Pressable
+                      key={option}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={t(option)}
+                      // Choosing the selected option again clears it (the filter is then off).
+                      onPress={() => setFilterGender(selected ? "" : option)}
+                      style={(state) => [
+                        styles.genderOption,
+                        selected ? styles.genderOptionSelected : null,
+                        state.pressed ? { opacity: 0.85 } : null,
+                      ]}
+                    >
+                      <Ionicons
+                        name={selected ? "checkmark-circle" : "ellipse-outline"}
+                        size={18}
+                        color={selected ? historyColors.brand : historyColors.faint}
+                      />
+                      <HText
+                        style={{
+                          fontSize: 14.5,
+                          fontWeight: selected ? "600" : "400",
+                          color: selected ? historyColors.navy : historyColors.body,
+                        }}
+                      >
+                        {t(option)}
+                      </HText>
+                    </Pressable>
+                  );
+                })}
               </View>
-              <View style={styles.genderRow}>
-                <CheckBox
-                  value={filterGender === "female"}
-                  setValue={() => setFilterGender("female")}
-                />
-                <Font text="female" style={{ color: "#262F40", fontSize: 12 }} />
-              </View>
-            </View>
+            </Section>
           </ScrollView>
+
           <View style={styles.footer}>
-            <TouchableOpacity
+            <ActionButton
+              grow
+              variant="secondary"
+              label={t("Fs_ClearAll")}
+              disabled={activeCount === 0}
               onPress={() => {
                 setFilterName("");
                 setFilterGender("");
                 setFromDate(null);
                 setToDate(null);
               }}
-              style={styles.clearRow}
-            >
-              <Font
-                text="Fs_ClearAll"
-                style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-              />
-            </TouchableOpacity>
-            <Button title="Fs_ShowResults" style={{ padding: 10 }} onPress={toggleModal} />
+            />
+            <ActionButton grow label={t("Fs_ShowResults")} onPress={toggleModal} />
           </View>
         </View>
       </View>
@@ -220,104 +269,116 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: "rgba(15, 23, 42, 0.35)",
-    justifyContent: "center",
+    backgroundColor: historyColors.overlay,
     alignItems: "center",
     zIndex: 100000,
-    paddingTop: 24,
-    paddingLeft: 24,
-    paddingRight: 24,
-    paddingBottom: 88,
+  },
+  overlayCentered: {
+    justifyContent: "center",
+    padding: 24,
+  },
+  // A phone-sized window: the dialog is a sheet pinned to the bottom edge, full width.
+  overlaySheet: {
+    justifyContent: "flex-end",
+    padding: 0,
   },
   sheet: {
     width: "100%",
-    maxWidth: 520,
-    maxHeight: "100%",
-    backgroundColor: "white",
-    borderRadius: 24,
+    backgroundColor: historyColors.surface,
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingTop: 20,
     paddingBottom: 20,
+    gap: 14,
     zIndex: 1,
   },
-  modalContent: {
-    backgroundColor: "white",
+  sheetCentered: {
+    maxWidth: 520,
+    maxHeight: "100%",
+    borderRadius: historyRadius.sheet,
+  },
+  sheetBottom: {
+    maxHeight: "92%",
+    borderTopLeftRadius: historyRadius.sheet,
+    borderTopRightRadius: historyRadius.sheet,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  closeButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: historyColors.fill,
+  },
+  body: {
     flexGrow: 0,
     flexShrink: 1,
   },
-  modalContentContainer: {
-    paddingBottom: 8,
+  bodyContent: {
+    gap: 12,
   },
   footer: {
-    paddingTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  field: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-  },
-  header: {
-    marginTop: 12,
-    marginBottom: 8,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  closeRow: {
-    flexDirection: "row",
-    gap: 4,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  card: {
-    flexDirection: "column",
-    gap: 10,
-    backgroundColor: "#F4F6F9",
-    padding: 12,
-    borderRadius: 24,
-    marginVertical: 6,
-  },
-  pill: {
-    backgroundColor: "#E2E7F0",
-    borderRadius: 40,
+    minHeight: 46,
+    paddingHorizontal: 12,
+    borderRadius: historyRadius.control,
     borderWidth: 1,
-    borderColor: "#DFE9F0",
-    padding: 10,
-  },
-  nameInput: {
-    outlineWidth: 0,
-    // RN's TextStyle omits the browser-only `none` value, although RN Web supports it.
-    outlineStyle: "none" as any,
-  } as any,
-  dateRow: {
-    flexDirection: "row",
-    justifyContent: "center",
-    width: "100%",
-    gap: 10,
-  },
-  datePill: {
-    backgroundColor: "#E2E7F0",
-    borderRadius: 40,
-    borderWidth: 1,
-    borderColor: "#DFE9F0",
-    padding: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
+    borderColor: historyColors.border,
+    backgroundColor: historyColors.surface,
     overflow: "hidden",
   },
-  datePillDisabled: {
+  fieldActive: {
+    borderColor: historyColors.brand,
+  },
+  fieldDisabled: {
     opacity: 0.55,
+  },
+  nameInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 10,
+    fontSize: 15,
+    fontFamily: historyFontFamily,
+    color: historyColors.ink,
+  },
+  dateRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  dateField: {
+    flex: 1,
+    minWidth: 0,
   },
   genderRow: {
     flexDirection: "row",
-    alignItems: "center",
     gap: 10,
-    marginVertical: 5,
   },
-  clearRow: {
+  genderOption: {
+    flex: 1,
+    minHeight: 46,
     flexDirection: "row",
-    justifyContent: "flex-end",
     alignItems: "center",
-    paddingVertical: 8,
-    minHeight: 36,
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: historyRadius.control,
+    borderWidth: 1,
+    borderColor: historyColors.border,
+    backgroundColor: historyColors.surface,
+  },
+  genderOptionSelected: {
+    borderColor: historyColors.brand,
+    backgroundColor: historyColors.tint,
   },
 });
 

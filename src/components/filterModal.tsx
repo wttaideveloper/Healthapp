@@ -1,31 +1,13 @@
-import {
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import React, { SetStateAction } from "react";
-import Button from "../components/Button";
-import * as ImagePicker from "expo-image-picker";
-import * as FileSystem from "expo-file-system";
-import * as Sharing from "expo-sharing";
-import { PDFDocument, rgb } from "pdf-lib";
-import { Asset } from "expo-asset";
-import { icons } from "../components/images";
-import Font from "../components/CustomisedFont";
-import { DrawerParamList } from "../navigation/DrawerNavigator";
-import { DrawerScreenProps } from "@react-navigation/drawer";
-import CustomInput from "../components/CustomInput";
-import CheckBox from "../components/checkbox";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import Modal from "react-native-modal";
+import { Ionicons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { DialogSheet } from "./history/HistoryDialogs";
+import { ActionButton, FilterSection as Section, HText } from "./history/historyPrimitives";
+import { historyColors, historyFontFamily, historyRadius, noOutline } from "./history/historyTheme";
+import { countActiveFilters } from "./history/reportDisplay";
+import { notify } from "./utils/notify";
 
 type FilterModalProps = {
   isModalVisible: boolean;
@@ -43,6 +25,43 @@ type FilterModalProps = {
   setToDate: React.Dispatch<SetStateAction<Date | null>>;
 };
 
+/** A date field that opens the platform date picker. */
+const DateField: React.FC<{
+  label: string;
+  value: Date | null;
+  placeholder: string;
+  disabled?: boolean;
+  onPress: () => void;
+}> = ({ label, value, placeholder, disabled, onPress }) => (
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={`${label}: ${value ? value.toDateString() : placeholder}`}
+    onPress={onPress}
+    style={(state) => ({
+      flex: 1,
+      minWidth: 0,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      minHeight: 46,
+      paddingHorizontal: 12,
+      borderRadius: historyRadius.control,
+      borderWidth: 1,
+      borderColor: value ? historyColors.brand : historyColors.border,
+      backgroundColor: historyColors.surface,
+      opacity: disabled ? 0.55 : state.pressed ? 0.85 : 1,
+    })}
+  >
+    <Ionicons name="calendar-outline" size={17} color={value ? historyColors.brand : historyColors.muted} />
+    <HText
+      numberOfLines={1}
+      style={{ flexShrink: 1, fontSize: 14, color: value ? historyColors.ink : historyColors.faint }}
+    >
+      {value ? value.toDateString() : placeholder}
+    </HText>
+  </Pressable>
+);
+
 const FilterModal: React.FC<FilterModalProps> = ({
   isModalVisible,
   toggleModal,
@@ -58,343 +77,191 @@ const FilterModal: React.FC<FilterModalProps> = ({
   toDate,
   setToDate,
 }) => {
-  const insets = useSafeAreaInsets();
   const [showFromPicker, setShowFromPicker] = React.useState(false);
   const [showToPicker, setShowToPicker] = React.useState(false);
   const { t } = useTranslation();
-  return (
-    <Modal
-      isVisible={isModalVisible}
-      onBackdropPress={toggleModal}
-      // Android Back and web Escape close the sheet; react-native-modal ignores both without this.
-      onBackButtonPress={toggleModal}
-      onSwipeComplete={toggleModal}
-      swipeDirection="down"
-      style={styles.modal}
-    >
-      <KeyboardAvoidingView
-        style={[styles.container, { paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 12) }]}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}
-      >
-        <ScrollView
-          style={styles.modalContent}
-          contentContainerStyle={styles.modalContentContainer}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-        >
-          <View
-            style={{
-              marginVertical: 20,
-              flexDirection: "row",
-              justifyContent: "space-between",
-            }}
-          >
-            <Font
-              text="Fs_Filter"
-              style={{ fontWeight: 700, fontSize: 20, color: "#262F40" }}
-            ></Font>
-            <TouchableOpacity
-              onPress={() => toggleModal()}
-              style={{
-                flexDirection: "row",
-                gap: 4,
-                justifyContent: "center",
-                alignItems: "center",
-              }}
-            >
-              <Font
-                text="Fs_Close"
-                style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-              ></Font>
-              <Image
-                source={icons.close}
-                style={{
-                  width: 25,
-                  height: 25,
-                }}
-              ></Image>
-            </TouchableOpacity>
-          </View>
-          {/* <View style={{ flexDirection: "row", width: "100%", justifyContent: "center" }}> */}
-          <View
-            style={{
-              flexDirection: "column",
-              gap: 10,
-              backgroundColor: "#F4F6F9",
-              padding: 16,
-              borderRadius: 24,
-              marginVertical: 10,
-            }}
-          >
-            <Font
-              text="Is_Name"
-              style={{ color: "#8d929d", fontSize: 12, fontWeight: 500 }}
-            ></Font>
-            <View
-              style={{
-                backgroundColor: "#E2E7F0",
-                borderRadius: 40,
-                borderWidth: 1,
-                borderColor: "#DFE9F0",
-                padding: 10,
-              }}
-            >
-              <TextInput
-                value={filterName}
-                onChangeText={(val) =>
-                  setFilterName( val)
-                }
-                placeholder={t("enterName")}
-                placeholderTextColor={"#8d929d"}
-              ></TextInput>
-            </View>
-          </View>
-          <View
-            style={{
-              flexDirection: "column",
-              gap: 10,
-              backgroundColor: "#F4F6F9",
-              padding: 16,
-              borderRadius: 24,
-              marginVertical: 10,
-            }}
-          >
-            <Font
-              text="Fs_Date"
-              style={{ color: "#8d929d", fontSize: 12, fontWeight: 500 }}
-            ></Font>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "center",
-                width: "100%",
-                gap: 10,
-              }}
-            >
-              <TouchableOpacity
-                onPress={() => setShowFromPicker(true)}
-                style={{
-                  backgroundColor: "#E2E7F0",
-                  borderRadius: 40,
-                  borderWidth: 1,
-                  borderColor: "#DFE9F0",
-                  padding: 10,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  flex: 1,
-                  overflow: "hidden",
-                }}
-              >
-                <Image
-                  source={icons.calendar}
-                  style={{ width: 15, height: 16 }}
-                ></Image>
-                <Font
-                  text={fromDate ? fromDate.toDateString() : "Fs_From"}
-                  style={{ color: "#8d929d", fontSize: 14 }}
-                ></Font>
-              </TouchableOpacity>
+  const activeCount = countActiveFilters({ name: filterName, gender: filterGender, fromDate, toDate });
 
-              {showFromPicker && (
-                <DateTimePicker
-                  value={fromDate || new Date()}
-                  mode="date"
-                  display={Platform.OS === "ios" ? "spinner" : "calendar"}
-                  onChange={(_, date) => {
-                    setShowFromPicker(false);
-                    if (date) {
-                      setFromDate(date);
-                      if (toDate && date > toDate) {
-                        setToDate(null); // Reset "To Date" if it's before "From Date"
-                      }
-                    }
-                  }}
-                />
-              )}
-              <TouchableOpacity
-                onPress={() => {
-                  if (!fromDate) {
-                    alert("Select From Date First");
-                    return;
-                  }
-                  setShowToPicker(true);
-                }}
-                style={{
-                  backgroundColor: "#E2E7F0",
-                  borderRadius: 40,
-                  borderWidth: 1,
-                  borderColor: "#DFE9F0",
-                  padding: 10,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  flex: 1,
-                  overflow: "hidden",
-                }}
-              >
-                <Image
-                  source={icons.calendar}
-                  style={{ width: 15, height: 16 }}
-                ></Image>
-                <Font
-                  text={toDate ? toDate.toDateString() : "Fs_To"}
-                  style={{ color: "#8d929d", fontSize: 14 }}
-                ></Font>
-              </TouchableOpacity>
-              {showToPicker && (
-                <DateTimePicker
-                  value={toDate || (fromDate ? fromDate : new Date())}
-                  mode="date"
-                  display={Platform.OS === "ios" ? "spinner" : "calendar"}
-                  minimumDate={fromDate || new Date()} // Prevents selecting a date before "From Date"
-                  onChange={(_, date) => {
-                    setShowToPicker(false);
-                    if (date) setToDate(date);
-                  }}
-                />
-              )}
-            </View>
-          </View>
+  return (
+    <DialogSheet
+      visible={isModalVisible}
+      onClose={toggleModal}
+      title={t("Fs_Filter")}
+      subtitle={
+        activeCount > 0
+          ? t("historyFiltersActive", { number: activeCount, defaultValue: "{{number}} filter(s) applied" })
+          : t("historyFilterHint", { defaultValue: "Narrow the list by name, date or gender." })
+      }
+    >
+      <ScrollView
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={{ gap: 12 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        showsVerticalScrollIndicator={false}
+      >
+        <Section icon="person-outline" label={t("Is_Name")}>
           <View
             style={{
-              flexDirection: "column",
-              gap: 10,
-              backgroundColor: "#F4F6F9",
-              padding: 16,
-              borderRadius: 24,
-              marginVertical: 10,
-            }}
-          >
-            <Font
-              text="gender"
-              style={{ color: "#8d929d", fontSize: 12, fontWeight: 500 }}
-            ></Font>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
-                marginVertical: 5,
-              }}
-            >
-              <CheckBox
-                value={filterGender == "male"}
-                setValue={() =>
-                  setFilterGender("male")
-                }
-              ></CheckBox>
-              <Font
-                text="male"
-                style={{ color: "#262F40", fontSize: 12 }}
-              ></Font>
-            </View>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
-                marginVertical: 5,
-              }}
-            >
-              <CheckBox
-                value={filterGender== "female"}
-                setValue={() =>
-                    setFilterGender("female")
-                }
-              ></CheckBox>
-              <Font
-                text="female"
-                style={{ color: "#262F40", fontSize: 12 }}
-              ></Font>
-            </View>
-          </View>
-          <TouchableOpacity
-            onPress={() => {
-             setFilterName("");
-             setFilterGender("");
-             setFromDate(null);
-             setToDate(null);
-            }}
-            style={{
               flexDirection: "row",
-              gap: 4,
-              justifyContent: "flex-end",
               alignItems: "center",
-              marginVertical: 10,
+              gap: 8,
+              minHeight: 46,
+              paddingHorizontal: 12,
+              borderRadius: historyRadius.control,
+              borderWidth: 1,
+              borderColor: filterName ? historyColors.brand : historyColors.border,
+              backgroundColor: historyColors.surface,
             }}
           >
-            <Font
-              text="Fs_ClearAll"
-              style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-            ></Font>
-          </TouchableOpacity>
-          {/* </View> */}
-        </ScrollView>
-        <Button title="Fs_ShowResults" style={{ padding: 10 }} onPress={toggleModal}/>
-      </KeyboardAvoidingView>
-    </Modal>
+            <Ionicons name="search-outline" size={17} color={historyColors.muted} />
+            <TextInput
+              value={filterName}
+              onChangeText={(val) => setFilterName(val)}
+              placeholder={t("enterName")}
+              placeholderTextColor={historyColors.faint}
+              accessibilityLabel={t("Is_Name")}
+              style={[styles.input, noOutline]}
+            />
+            {filterName ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("historyClearSearch", { defaultValue: "Clear search" })}
+                hitSlop={8}
+                onPress={() => setFilterName("")}
+              >
+                <Ionicons name="close-circle" size={18} color={historyColors.faint} />
+              </Pressable>
+            ) : null}
+          </View>
+        </Section>
+
+        <Section icon="calendar-outline" label={t("Fs_Date")}>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <DateField
+              label={t("Fs_From")}
+              value={fromDate}
+              placeholder={t("Fs_From")}
+              onPress={() => setShowFromPicker(true)}
+            />
+            <DateField
+              label={t("Fs_To")}
+              value={toDate}
+              placeholder={t("Fs_To")}
+              disabled={!fromDate}
+              onPress={() => {
+                if (!fromDate) {
+                  notify(t("historySelectFromFirst", { defaultValue: "Select From Date First" }));
+                  return;
+                }
+                setShowToPicker(true);
+              }}
+            />
+          </View>
+          {showFromPicker && (
+            <DateTimePicker
+              value={fromDate || new Date()}
+              mode="date"
+              display={Platform.OS === "ios" ? "spinner" : "calendar"}
+              onChange={(_, date) => {
+                setShowFromPicker(false);
+                if (date) {
+                  setFromDate(date);
+                  if (toDate && date > toDate) {
+                    setToDate(null); // Reset "To Date" if it's before "From Date"
+                  }
+                }
+              }}
+            />
+          )}
+          {showToPicker && (
+            <DateTimePicker
+              value={toDate || (fromDate ? fromDate : new Date())}
+              mode="date"
+              display={Platform.OS === "ios" ? "spinner" : "calendar"}
+              minimumDate={fromDate || new Date()} // Prevents selecting a date before "From Date"
+              onChange={(_, date) => {
+                setShowToPicker(false);
+                if (date) setToDate(date);
+              }}
+            />
+          )}
+        </Section>
+
+        <Section icon="male-female-outline" label={t("gender")}>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            {(["male", "female"] as const).map((option) => {
+              const selected = filterGender === option;
+              return (
+                <Pressable
+                  key={option}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={t(option)}
+                  // Choosing the selected option again clears it (the filter is then off).
+                  onPress={() => setFilterGender(selected ? "" : option)}
+                  style={(state) => ({
+                    flex: 1,
+                    minHeight: 46,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 8,
+                    borderRadius: historyRadius.control,
+                    borderWidth: 1,
+                    borderColor: selected ? historyColors.brand : historyColors.border,
+                    backgroundColor: selected ? historyColors.tint : historyColors.surface,
+                    opacity: state.pressed ? 0.85 : 1,
+                  })}
+                >
+                  <Ionicons
+                    name={selected ? "checkmark-circle" : "ellipse-outline"}
+                    size={18}
+                    color={selected ? historyColors.brand : historyColors.faint}
+                  />
+                  <HText
+                    style={{
+                      fontSize: 14.5,
+                      fontWeight: selected ? "600" : "400",
+                      color: selected ? historyColors.navy : historyColors.body,
+                    }}
+                  >
+                    {t(option)}
+                  </HText>
+                </Pressable>
+              );
+            })}
+          </View>
+        </Section>
+      </ScrollView>
+
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <ActionButton
+          grow
+          variant="secondary"
+          label={t("Fs_ClearAll")}
+          disabled={activeCount === 0}
+          onPress={() => {
+            setFilterName("");
+            setFilterGender("");
+            setFromDate(null);
+            setToDate(null);
+          }}
+        />
+        <ActionButton grow label={t("Fs_ShowResults")} onPress={toggleModal} />
+      </View>
+    </DialogSheet>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  input: {
     flex: 1,
-    padding: 20,
-    // justifyContent: "center",
-    // alignItems: "center",
-    flexDirection: "column",
-    backgroundColor: "white",
-    // paddingHorizontal: 20,
+    minWidth: 0,
     paddingVertical: 10,
-    // flexDirection: "column",
-    // justifyContent: "space-between",
-  },
-  text: {
-    fontSize: 24,
-  },
-  button: {
-    backgroundColor: "#007BFF",
-    padding: 12,
-    borderRadius: 8,
-  },
-  buttonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  modal: {
-    justifyContent: "flex-end",
-    margin: 0,
-  },
-  modalContent: {
-    backgroundColor: "white",
-    // flexDirection:"row",
-
-    // borderTopLeftRadius: 32,
-    // borderTopRightRadius: 32,
-    // alignItems: "center",
-  },
-  modalContentContainer: {
-    paddingBottom: 12,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    marginBottom: 15,
-  },
-  option: {
-    backgroundColor: "#f9fafc",
-    marginVertical: 5,
-    paddingVertical: 16,
-    paddingHorizontal: 12,
-    borderRadius: 999999,
-    width: "100%",
-    alignItems: "center",
-  },
-  optionText: {
-    fontSize: 16,
+    fontSize: 15,
+    fontFamily: historyFontFamily,
+    color: historyColors.ink,
   },
 });
 

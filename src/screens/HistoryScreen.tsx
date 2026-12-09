@@ -1,23 +1,15 @@
 import React, { useCallback } from "react";
 import {
-  ActivityIndicator,
   View,
-  Text,
   StyleSheet,
   TextInput,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
+  Pressable,
   ScrollView,
-  TouchableOpacity,
-  Alert,
   BackHandler,
   useWindowDimensions,
 } from "react-native";
-import Font from "../components/CustomisedFont";
+import { Ionicons } from "@expo/vector-icons";
 import { icons } from "../components/images";
-import { LinearGradient } from "expo-linear-gradient";
-import Button from "../components/Button";
 import { DrawerScreenProps } from "@react-navigation/drawer";
 import { DrawerParamList, StackParamList } from "../navigation/DrawerNavigator";
 import { StackNavigationProp } from "@react-navigation/stack";
@@ -26,30 +18,70 @@ import {
   useNavigation,
   useRoute,
 } from "@react-navigation/native";
-import Modal from "react-native-modal";
 import { DeleteMessageModal } from "../components/modal";
 import {
   addReportsToGroup,
   createGroup,
   deleteGroups,
   deleteReports,
-  exportGroupReportsToCSV,
   getAllGroups,
   getAllReports,
   getTotalReportCount,
 } from "../components/utils/reportService";
 import { HealthReport } from "../components/utils/types";
-import CheckBox from "../components/checkbox";
-import CustomInput from "../components/CustomInput";
 import FilterModal from "../components/filterModal";
 import { useTranslation } from "react-i18next";
 import UpgradeModal from "../components/upgradeModal";
 import { verifySubscriptionStatus } from "../components/utils/purchase";
-import { forwardIcon } from "../components/utils/rtl";
+import { useDirection } from "../components/utils/rtl";
 import { notify } from "../components/utils/notify";
 import { useDiscardDraftWhenRouteRemoved, useRouteDraft } from "../components/utils/screenDraft";
-import { EmptyGroupExportError } from "../components/utils/csvGenerator";
 import { isReportStorageError } from "../components/utils/historyStorage";
+import {
+  ActionButton,
+  BottomBar,
+  CardGrid,
+  Chip,
+  EmptyState,
+  FilterButton,
+  HText,
+  IconName,
+  NoticeCard,
+  PageHeader,
+  SearchField,
+  SegmentedTabs,
+  SelectIndicator,
+  StatPill,
+  StateMessage,
+  SyncStatus,
+  SyncTone,
+  ViewModeToggle,
+} from "../components/history/historyPrimitives";
+import { ConfirmDialog, DialogSheet } from "../components/history/HistoryDialogs";
+import GroupCard from "../components/history/GroupCard";
+import GroupTable from "../components/history/GroupTable";
+import ReportCard from "../components/history/ReportCard";
+import ReportTable from "../components/history/ReportTable";
+import { useHistoryViewMode } from "../components/history/useHistoryViewMode";
+import { useGroupCsvExport } from "../components/history/useGroupCsvExport";
+import {
+  HISTORY_MAX_WIDTH,
+  HISTORY_TABLE_MIN_WIDTH,
+  HISTORY_WIDE_TOOLBAR_WIDTH,
+  columnsForWidth,
+  historyColors,
+  historyFontFamily,
+  historyRadius,
+  noOutline,
+} from "../components/history/historyTheme";
+import {
+  buildFilterChips,
+  countActiveFilters,
+  describeReport,
+  localDateKey,
+  safeJsonParse,
+} from "../components/history/reportDisplay";
+import { useFilterNameSearch } from "../components/history/useFilterNameSearch";
 import {
   getMovableGuestHistory,
   notifyGuestTransferOutcome,
@@ -71,11 +103,13 @@ type NavigationProps = StackNavigationProp<StackParamList, "HistoryScreen">;
 // Shared empty selection (never mutated: selections are always replaced).
 const NO_IDS: string[] = [];
 
-const localDateKey = (date: Date): string => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+// A group as the list shows it: a row from getAllGroups (which adds report_count, and created_at as a date).
+type GroupRow = {
+  id: string;
+  name: string;
+  report_count: number | string;
+  created_at?: string;
+  [column: string]: any;
 };
 
 // The screen takes no props (it reads navigation and route through hooks); NavigationProps types that navigation object, it is not
@@ -83,7 +117,6 @@ const localDateKey = (date: Date): string => {
 const HistoryScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProps>();
   const route = useRoute();
-  const { height: windowHeight } = useWindowDimensions();
   // What the user typed, chose or selected here lives in this route's draft, not component state,
   // so resizing the window across the desktop/mobile breakpoint (which remounts the screen) keeps
   // the search, filters, selections and an open group dialog with its typed name. See screenDraft.ts.
@@ -148,17 +181,6 @@ const HistoryScreen: React.FC = () => {
     gender: filterGender,
   };
 
-  const safeJsonParse = useCallback(<T,>(value: unknown, fallback: T): T => {
-    if (typeof value !== "string") return fallback;
-    const trimmed = value.trim();
-    if (!trimmed || trimmed === "undefined" || trimmed === "null") return fallback;
-    try {
-      return JSON.parse(trimmed) as T;
-    } catch {
-      return fallback;
-    }
-  }, []);
-
   // const checkSubscription = async () => {
   //   const { isValid } = await verifySubscriptionStatus();
   //   console.log("Subscription is valid:", isValid);
@@ -186,7 +208,9 @@ const HistoryScreen: React.FC = () => {
 
       if (newData.length < limit) setHasMore(false);
 
-      setReports((prev) => (reset ? newData : [...prev, ...newData]));
+      // The stored rows carry `user_name: string | null`; HealthReport types it `string | undefined`.
+      const rows = newData as HealthReport[];
+      setReports((prev) => (reset ? rows : [...prev, ...rows]));
       setHistoryStatus("ready");
     } catch (error) {
       if (generation !== listGenerationRef.current || startedForOwner !== ownerKeyRef.current) return;
@@ -251,7 +275,7 @@ const HistoryScreen: React.FC = () => {
   const [isSelectAllGroup, setIsSelectAllGroup] = useRouteDraft(draftKey, "isSelectAllGroup", false);
   const [selectedGroupIdsToDelete, setSelectedGroupIdsToDelete] =
     useRouteDraft<string[]>(draftKey, "selectedGroupIdsToDelete", NO_IDS);
-  const [groupsArray, setGroupsArray] = React.useState([]);
+  const [groupsArray, setGroupsArray] = React.useState<GroupRow[]>([]);
   const visibleGroups = React.useMemo(() => {
     const query = groupListSearch.trim().toLowerCase();
     if (!query) return groupsArray;
@@ -262,6 +286,9 @@ const HistoryScreen: React.FC = () => {
   // Why the groups could not be loaded (null = they loaded). An empty list and a failed read are
   // different things: a failure is shown as an error with a retry, never as "no groups".
   const [groupsError, setGroupsError] = React.useState<null | "unavailable" | "failed">(null);
+  // False until the first read of this account's groups has finished, so "No groups yet" is never
+  // shown while they are still being read.
+  const [groupsLoaded, setGroupsLoaded] = React.useState(false);
   // Text for a failed group action; the local-database-preparation failure gets its own wording.
   const groupActionErrorText = (error: unknown, fallback: string): string =>
     isReportStorageError(error) && error.code === "migration-failed"
@@ -367,10 +394,16 @@ const HistoryScreen: React.FC = () => {
     }
   };
 
+  // The group name was left empty when Create was pressed: the dialog says so under the field.
+  const [groupNameInvalid, setGroupNameInvalid] = React.useState(false);
+  React.useEffect(() => {
+    if (!isGroupModalVisible) setGroupNameInvalid(false);
+  }, [isGroupModalVisible]);
+
   const createAndAddToGroup = () => {
     if (newGroupName.trim() === "") {
-      // Was a silent no-op: say what is missing.
-      notify(t("validation.title"), t("validation.fieldRequired", { field: t("Hs_GroupName") }));
+      // Was a silent no-op (then an alert): the dialog now shows what is missing next to the field.
+      setGroupNameInvalid(true);
       return;
     }
     return runGroupAction(createAndAddToGroupNow);
@@ -416,14 +449,17 @@ const HistoryScreen: React.FC = () => {
       if (startedFor !== ownerKeyRef.current) return;
       // F7: Removed log of group list contents (may contain group names, counts — not needed in production)
 
-      setGroupsArray(res);
+      setGroupsArray(res as any[]);
       setGroupsError(null);
+      setGroupsLoaded(true);
     } catch (error) {
       // A failed read must not crash the screen, and must not look like "no groups": say so. The
       // groups already shown for this account are kept (nothing was deleted).
       console.warn("Failed to load groups:", error);
       if (startedFor !== ownerKeyRef.current) return;
       setGroupsError(isReportStorageError(error) && error.code === "migration-failed" ? "unavailable" : "failed");
+      // The read finished (badly): the error state is shown, not "loading".
+      setGroupsLoaded(true);
     }
   };
 
@@ -467,6 +503,7 @@ const HistoryScreen: React.FC = () => {
     setReportsLength(0);
     setGroupsArray([]);
     setGroupsError(null);
+    setGroupsLoaded(false);
     setSelectedReportIds([]);
     setSelectedGroupIdsToDelete([]);
     setSelectedGroupIdsToAddReport("");
@@ -485,52 +522,9 @@ const HistoryScreen: React.FC = () => {
     loadMovableGuest();
   }, [ownerKey]);
 
-  const [exportingGroupId, setExportingGroupId] = React.useState<string | null>(
-    null
-  );
-  const handleExport = async (groupId: string, groupName: string) => {
-    if (exportingGroupId) return;
-    setExportingGroupId(groupId);
-    try {
-      const result = await exportGroupReportsToCSV(groupId, groupName, {
-        title: t("success"),
-        message: t("csvSavedSuccessfully", {
-          defaultValue: "CSV saved successfully.",
-        }),
-        close: t("Fs_Close"),
-        saveTitle: t("csvSaveDialogTitle", { defaultValue: "Save CSV" }),
-        reveal:
-          Platform.OS === "web" &&
-          typeof navigator !== "undefined" &&
-          /Win/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`)
-            ? t("showInFileExplorer", {
-                defaultValue: "Show in File Explorer",
-              })
-            : t("showInFinder", { defaultValue: "Show in Finder" }),
-      });
-      // Desktop already showed file name + folder + Show in Finder. Cancelling Save is not success.
-      if (result.status === "cancelled" || result.confirmed) return;
-      if (result.status === "browser-download") {
-        notify(
-          t("success"),
-          `${t("exportedTo")} ${result.location}\n${t("csvCheckDownloads", {
-            defaultValue: "Look in your Downloads folder.",
-          })}`
-        );
-        return;
-      }
-      notify(t("success"), `${t("exportedTo")} ${result.location}`);
-    } catch (error) {
-      notify(
-        t("Error"),
-        error instanceof EmptyGroupExportError
-          ? t("csvExportEmptyGroup")
-          : t("csvExportFailed")
-      );
-    } finally {
-      setExportingGroupId(null);
-    }
-  };
+  // Export CSV for a group: the same flow the History screen has always run, now shared with the
+  // group's own screen (components/history/useGroupCsvExport.ts).
+  const { exportingGroupId, exportGroup } = useGroupCsvExport();
   const { t } = useTranslation();
 
   // History that is on this device but not tied to the signed-in account (see
@@ -766,655 +760,508 @@ const HistoryScreen: React.FC = () => {
     return () => backHandler.remove(); // Cleanup
   }, [navigation]);
 
+  // ---------------------------------------------------------------------------------------------
+  // Presentation only: layout measurements, the debounced search box, and the labels derived for
+  // display. Nothing below reads or writes storage; it only decides how the state above is shown.
+  // ---------------------------------------------------------------------------------------------
+  const { width: windowWidth } = useWindowDimensions();
+  const { flipIcon } = useDirection();
+  // The width of the page content itself (inside the desktop shell's sidebar and padding), so the
+  // card grid and toolbar follow the space actually available, not the whole window.
+  const [contentWidth, setContentWidth] = React.useState(0);
+  const layoutWidth = contentWidth || windowWidth;
+  const columns = columnsForWidth(layoutWidth);
+  const wideToolbar = layoutWidth >= HISTORY_WIDE_TOOLBAR_WIDTH;
+  // Cards or a table. A table needs room for its columns; narrower than that it becomes compact rows.
+  const [viewMode, setViewMode] = useHistoryViewMode(draftKey);
+  const tableWide = layoutWidth >= HISTORY_TABLE_MIN_WIDTH;
+
+  // The List search box edits the same `filterName` the Filter dialog edits (see the hook).
+  const { searchInput, setSearchInput, resetSearch } = useFilterNameSearch(filterName, setFilterName);
+
+  const activeFilterCount = countActiveFilters({
+    name: filterName,
+    gender: filterGender,
+    fromDate,
+    toDate,
+  });
+  const clearAllFilters = () => {
+    resetSearch();
+    setFilterName("");
+    setFilterGender("");
+    setFromDate(null);
+    setToDate(null);
+  };
+  const activeFilterChips = buildFilterChips(
+    t,
+    { name: filterName, gender: filterGender, fromDate, toDate },
+    {
+      name: () => setFilterName(""),
+      gender: () => setFilterGender(""),
+      fromDate: () => setFromDate(null),
+      toDate: () => setToDate(null),
+    }
+  );
+
+  const inGroupTab = tab == "Group";
+  const selectedCount = inGroupTab ? selectedGroupIdsToDelete.length : selectedReportIds.length;
+  const allSelected = inGroupTab
+    ? visibleGroups.length > 0 && visibleGroups.every((group: any) => selectedGroupIdsToDelete.includes(group.id))
+    : reports.length > 0 && reports.every((report) => selectedReportIds.includes(report.id));
+  const cancelSelection = () => {
+    setIsSelectAll(false);
+    setSelectedReportIds([]);
+    setSelectedGroupIdsToDelete([]);
+  };
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      if (inGroupTab) setSelectedGroupIdsToDelete([]);
+      else setSelectedReportIds([]);
+      return;
+    }
+    if (inGroupTab) handleSelectAllToggleForGroups(visibleGroups);
+    else handleSelectAllToggle(reports);
+  };
+  const openNewGroup = () => {
+    setIsGroupModalVisible(true);
+    setIsNewGroupPressed(true);
+  };
+  const hasItems = inGroupTab ? groupsArray.length > 0 : reports.length > 0;
+
+  // Sync status. The wording and the order of the checks are the screen's original; only the way it
+  // is shown changed (a compact status pill, translated).
+  const syncUpgradeToday = reportSync.entitlementChecked && !reportSync.canSyncHistory;
+  const syncTodayText = t("historySyncTodayUpgrade", {
+    defaultValue: "Today's reports sync. Upgrade to Pro to sync full report history.",
+  });
+  const syncView = ((): { tone: SyncTone; icon: IconName; text: string } => {
+    if (reportSync.status === "syncing") {
+      return { tone: "info", icon: "sync-outline", text: t("historySyncSyncing", { defaultValue: "Syncing reports…" }) };
+    }
+    if (reportSync.status === "premium_required" || reportSync.status === "restricted") {
+      return {
+        tone: "warn",
+        icon: "lock-closed-outline",
+        text:
+          reportSync.message ||
+          t("historySyncUpgrade", {
+            defaultValue: "Upgrade to Pro to sync full report history. Your saved reports remain on this device.",
+          }),
+      };
+    }
+    if (reportSync.status === "synced") {
+      return syncUpgradeToday
+        ? { tone: "warn", icon: "lock-closed-outline", text: syncTodayText }
+        : { tone: "success", icon: "cloud-done-outline", text: t("historySyncSynced", { defaultValue: "Reports synced" }) };
+    }
+    if (reportSync.status === "conflict") {
+      return {
+        tone: "warn",
+        icon: "warning-outline",
+        text: t("historySyncConflict", {
+          defaultValue: "A report changed on another device. Your local copy was preserved for review.",
+        }),
+      };
+    }
+    if (reportSync.status === "offline") {
+      return {
+        tone: "warn",
+        icon: "cloud-offline-outline",
+        text:
+          reportSync.pendingCount === 1
+            ? t("historySyncOfflineOne", { defaultValue: "1 change waiting for a connection" })
+            : t("historySyncOfflineMany", {
+                number: reportSync.pendingCount,
+                defaultValue: "{{number}} changes waiting for a connection",
+              }),
+      };
+    }
+    if (reportSync.status === "error") {
+      return {
+        tone: "danger",
+        icon: "alert-circle-outline",
+        text: t("historySyncError", { defaultValue: "Report sync failed. Tap to retry." }),
+      };
+    }
+    if (reportSync.pendingCount > 0) {
+      return {
+        tone: "info",
+        icon: "cloud-upload-outline",
+        text:
+          reportSync.pendingCount === 1
+            ? t("historySyncPendingOne", { defaultValue: "1 change waiting to sync" })
+            : t("historySyncPendingMany", {
+                number: reportSync.pendingCount,
+                defaultValue: "{{number}} changes waiting to sync",
+              }),
+      };
+    }
+    if (syncUpgradeToday) return { tone: "warn", icon: "lock-closed-outline", text: syncTodayText };
+    return { tone: "neutral", icon: "cloud-outline", text: t("historySyncIdle", { defaultValue: "Tap to sync reports" }) };
+  })();
+
+  const groupCountText =
+    groupsArray.length === 1
+      ? t("historyGroupCountOne", { defaultValue: "1 group" })
+      : t("historyGroupCountMany", { number: groupsArray.length, defaultValue: "{{number}} groups" });
+  const listCountText =
+    activeFilterCount > 0
+      ? t("historyFilteredResults", { defaultValue: "Filtered results" })
+      : t("historyShowingCount", {
+          shown: reports.length,
+          total: Math.max(reportsLength, reports.length),
+          defaultValue: "Showing {{shown}} of {{total}} reports",
+        });
+
+  // The rows both views draw (cards or table), built once so they cannot drift apart.
+  const reportEntries =
+    tab == "List"
+      ? reports.map((val) => {
+          const reportDetails = safeJsonParse<any>(val.report_data, {});
+          const answersArray = safeJsonParse<any[]>(val.answers, []);
+          // F7: Removed log containing complete reportDetails (sensitive health information)
+          const open = () => navigateToReport(reportDetails, answersArray, val.id, val.date);
+          return {
+            id: val.id,
+            display: describeReport(val, reportDetails),
+            date: val.date,
+            selected: isSelected(val.id),
+            onPress: () => {
+              if (isSelectAll) {
+                handleCheckboxToggle(val.id);
+                return;
+              }
+              open();
+            },
+            onView: open,
+          };
+        })
+      : [];
+  const groupEntries = visibleGroups.map((val) => {
+    const openGroup = () =>
+      navigation.navigate("GroupDetailsScreen", {
+        groupName: val.name,
+        groupId: val.id,
+      });
+    return {
+      id: val.id,
+      name: val.name,
+      reportCount: val.report_count,
+      createdAt: val.created_at,
+      selected: isSelectedGroup(val.id),
+      exporting: exportingGroupId === val.id,
+      onPress: () => {
+        if (isSelectAll) {
+          handleCheckboxToggleForGroups(val.id);
+          return;
+        }
+        openGroup();
+      },
+      onView: openGroup,
+      onExport: () => exportGroup(val.id, val.name),
+    };
+  });
+
+  const existingGroupMatches = groupsArray.filter((group: { name?: string }) =>
+    String(group?.name ?? "")
+      .toLowerCase()
+      .includes(searchGroupName.trim().toLowerCase())
+  );
+
   return (
     <View style={styles.container}>
-      {user?.id ? (
-        <TouchableOpacity
-          disabled={
-            reportSync.status === "syncing" ||
-            reportSync.status === "conflict"
-          }
-          onPress={() => {
-            if (reportSync.status === "premium_required" ||
-              ((reportSync.status === "synced" || reportSync.status === "idle") &&
-                reportSync.entitlementChecked && !reportSync.canSyncHistory)) {
-              navigation.navigate("Purchase");
-              return;
-            }
-            void reportSync.syncNow().then(() => fetchReports(true));
-          }}
-          style={styles.syncBanner}
-        >
-          {reportSync.status === "syncing" ? <ActivityIndicator size="small" color="#0B9FD4" /> : null}
-          <Text style={styles.syncBannerText}>
-            {reportSync.status === "syncing"
-              ? "Syncing reports…"
-              : reportSync.status === "premium_required" || reportSync.status === "restricted"
-                ? reportSync.message || "Upgrade to Pro to sync full report history. Your saved reports remain on this device."
-                : reportSync.status === "synced"
-                ? reportSync.entitlementChecked && !reportSync.canSyncHistory
-                  ? "Today's reports sync. Upgrade to Pro to sync full report history."
-                  : "Reports synced"
-                : reportSync.status === "conflict"
-                  ? "A report changed on another device. Your local copy was preserved for review."
-                  : reportSync.status === "offline"
-                    ? `${reportSync.pendingCount} change${reportSync.pendingCount === 1 ? "" : "s"} waiting for a connection`
-                    : reportSync.status === "error"
-                      ? "Report sync failed. Tap to retry."
-                      : reportSync.pendingCount > 0
-                        ? `${reportSync.pendingCount} change${reportSync.pendingCount === 1 ? "" : "s"} waiting to sync`
-                        : reportSync.entitlementChecked && !reportSync.canSyncHistory
-                          ? "Today's reports sync. Upgrade to Pro to sync full report history."
-                          : "Tap to sync reports"}
-          </Text>
-        </TouchableOpacity>
-      ) : null}
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "center",
-          width: "100%",
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          // Room for the selection bar, so the last card is never hidden behind it.
+          paddingBottom: isSelectAll ? 140 : 48,
         }}
+        keyboardShouldPersistTaps="handled"
       >
         <View
-          style={{
-            flexDirection: "row",
-            width: "100%",
-            justifyContent: "flex-end",
-            marginVertical: 20,
-          }}
+          onLayout={(event) => setContentWidth(Math.round(event.nativeEvent.layout.width))}
+          style={{ width: "100%", maxWidth: HISTORY_MAX_WIDTH, alignSelf: "center", gap: 16 }}
         >
-          {tab == "Group" ? (
+          <PageHeader
+            wide={wideToolbar}
+            title={t("history")}
+            subtitle={t("historySubtitle", {
+              defaultValue: "View and manage your previous health assessments.",
+            })}
+          >
+            <StatPill icon="documents-outline" label={`${t("total")} ${reportsLength} ${t("reports")}`} />
+          </PageHeader>
+
+          {user?.id ? (
+            <SyncStatus
+              tone={syncView.tone}
+              icon={syncView.icon}
+              text={syncView.text}
+              busy={reportSync.status === "syncing"}
+              disabled={reportSync.status === "syncing" || reportSync.status === "conflict"}
+              onPress={() => {
+                if (
+                  reportSync.status === "premium_required" ||
+                  ((reportSync.status === "synced" || reportSync.status === "idle") &&
+                    reportSync.entitlementChecked &&
+                    !reportSync.canSyncHistory)
+                ) {
+                  navigation.navigate("Purchase");
+                  return;
+                }
+                void reportSync.syncNow().then(() => fetchReports(true));
+              }}
+            />
+          ) : null}
+
+          {(movableGuest && !dismissedNotices.includes("guest-transfer")) ||
+          protectionNotices.some((notice) => !dismissedNotices.includes(notice.key)) ||
+          offers.some((offer) => !dismissedOffers.includes(offerKey(offer))) ? (
+            <View style={{ gap: 10 }}>
+              {movableGuest && !dismissedNotices.includes("guest-transfer") ? (
+                <NoticeCard
+                  tone="success"
+                  text={t("guestTransferBanner", {
+                    number: movableGuest.reports,
+                    defaultValue:
+                      "{{number}} report(s) were created on this device before you signed in. They are not part of your account yet.",
+                  })}
+                  actions={[
+                    {
+                      label: t("historyOfferReview", { defaultValue: "Review…" }),
+                      onPress: reviewGuestTransfer,
+                      disabled: transferBusy,
+                      primary: true,
+                    },
+                    {
+                      label: t("historyNoticeHide", { defaultValue: "Hide" }),
+                      onPress: () => setDismissedNotices((prev) => [...prev, "guest-transfer"]),
+                    },
+                  ]}
+                />
+              ) : null}
+              {protectionNotices
+                .filter((notice) => !dismissedNotices.includes(notice.key))
+                .map((notice) => (
+                  <NoticeCard
+                    key={notice.key}
+                    tone="info"
+                    text={notice.text}
+                    actions={[
+                      ...(notice.canRecheck
+                        ? [
+                            {
+                              label: t("historyRecoveryCheckAgain", { defaultValue: "Check again" }),
+                              onPress: recheckRecovery,
+                              disabled: recheckBusy,
+                              primary: true,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: t("historyNoticeHide", { defaultValue: "Hide" }),
+                        onPress: () => setDismissedNotices((prev) => [...prev, notice.key]),
+                      },
+                    ]}
+                  />
+                ))}
+              {offers
+                .filter((offer) => !dismissedOffers.includes(offerKey(offer)))
+                .map((offer) => (
+                  <NoticeCard
+                    key={offerKey(offer)}
+                    tone="warn"
+                    text={t("historyRecoveredOffer", {
+                      number: offer.count,
+                      defaultValue:
+                        "{{number}} report(s) from an earlier version of Health Age were found on this computer while your account was signed in. That is not proof they are yours. Review them to decide whether to add them to your account.",
+                    })}
+                    actions={[
+                      {
+                        label: t("historyOfferReview", { defaultValue: "Review…" }),
+                        onPress: () => reviewOffer(offer),
+                        disabled: offerBusy,
+                        primary: true,
+                      },
+                      {
+                        label: t("historyOfferNotNow", { defaultValue: "Not now" }),
+                        onPress: () => setDismissedOffers((prev) => [...prev, offerKey(offer)]),
+                      },
+                    ]}
+                  />
+                ))}
+            </View>
+          ) : null}
+
+          {/* Toolbar: view switch, search, filter. One row when there is room, stacked otherwise. */}
+          <View
+            style={{
+              flexDirection: wideToolbar ? "row" : "column",
+              alignItems: wideToolbar ? "center" : "stretch",
+              gap: 12,
+            }}
+          >
+            <SegmentedTabs
+              style={wideToolbar ? { width: 260 } : undefined}
+              value={tab}
+              options={[
+                { key: "List", label: t("Hs_List"), icon: "list-outline" },
+                { key: "Group", label: t("Hs_Group"), icon: "folder-open-outline" },
+              ]}
+              onChange={(key) => {
+                if (key === "List") {
+                  setTab("List");
+                  if (tab == "Group") {
+                    setIsSelectAll(false);
+                  }
+                } else {
+                  setTab("Group");
+                  setFilterModalVisible(false);
+                  if (tab == "List") {
+                    setIsSelectAll(false);
+                  }
+                }
+              }}
+            />
+            <View style={{ flex: wideToolbar ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <SearchField
+                style={{ flex: 1, minWidth: 0 }}
+                value={inGroupTab ? groupListSearch : searchInput}
+                onChangeText={inGroupTab ? setGroupListSearch : setSearchInput}
+                placeholder={t("Hs_Search")}
+                clearLabel={t("historyClearSearch", { defaultValue: "Clear search" })}
+              />
+              {inGroupTab ? null : (
+                <FilterButton
+                  label={t("Hs_Filter")}
+                  count={activeFilterCount}
+                  onPress={() => setFilterModalVisible(true)}
+                />
+              )}
+            </View>
+          </View>
+
+          {!inGroupTab && activeFilterChips.length > 0 ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              {activeFilterChips.map((chip) => (
+                <Chip
+                  key={chip.key}
+                  tone="info"
+                  label={chip.label}
+                  onRemove={chip.onRemove}
+                  removeLabel={`${t("historyRemoveFilter", { defaultValue: "Remove filter" })}: ${chip.label}`}
+                />
+              ))}
+              <ActionButton variant="ghost" compact label={t("Fs_ClearAll")} onPress={clearAllFilters} />
+            </View>
+          ) : null}
+
+          {isSelectAll ? (
             <View
               style={{
-                width: "60%",
-                maxWidth: 420,
-                borderWidth: 1,
-                borderColor: "#dfe9f0",
-                backgroundColor: "white",
-                borderRadius: 99999,
                 flexDirection: "row",
                 alignItems: "center",
-                padding: 5,
+                justifyContent: "space-between",
+                gap: 8,
+                padding: 6,
+                borderRadius: 14,
+                backgroundColor: historyColors.tint,
+                borderWidth: 1,
+                borderColor: historyColors.tintStrong,
               }}
             >
-              <LinearGradient
-                colors={["#1195CD", "#2B5EA2"]}
-                style={{
-                  padding: 10,
-                  borderRadius: 99999,
-                  backgroundColor: "#1195CD",
-                }}
+              <ActionButton variant="ghost" compact icon="close" label={t("Hs_Cancel")} onPress={cancelSelection} />
+              <HText
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontSize: 14, fontWeight: "700", color: historyColors.navy, textAlign: "center" }}
               >
-                <Image
-                  source={icons.search}
-                  style={{ width: 14, height: 14 }}
-                ></Image>
-              </LinearGradient>
-              <TextInput
-                value={groupListSearch}
-                placeholder={t("Hs_Search")}
-                placeholderTextColor={"#b2b2b2"}
-                onChangeText={setGroupListSearch}
-                style={[
-                  { padding: 10, flex: 1 },
-                  Platform.OS === "web"
-                    ? ({ outlineWidth: 0, outlineStyle: "none" } as any)
-                    : null,
-                ]}
+                {`${selectedCount} ${t("Hs_ItemsSelected")}`}
+              </HText>
+              <ActionButton
+                variant="ghost"
+                compact
+                label={allSelected ? t("historyDeselectAll", { defaultValue: "Deselect all" }) : t("Hs_SelectAll")}
+                onPress={toggleSelectAll}
               />
             </View>
-          ) : (
-            <TouchableOpacity
-              onPress={() => setFilterModalVisible(true)}
-              style={{
-                width: "30%",
-                borderWidth: 1,
-                borderColor: "#dfe9f0",
-                backgroundColor: "white",
-                borderRadius: 99999,
-                flexDirection: "row",
-                alignItems: "center",
-                padding: 5,
-              }}
-            >
-              <LinearGradient
-                colors={["#1195CD", "#2B5EA2"]}
-                style={{
-                  padding: 10,
-                  borderRadius: 99999,
-                  backgroundColor: "#1195CD",
-                }}
-              >
-                <Image
-                  source={icons.filter}
-                  style={{ width: 14, height: 14 }}
-                ></Image>
-              </LinearGradient>
-
-              <View style={{ padding: 10 }}>
-                <Font text="Hs_Filter" style={{ color: "#262F40" }}></Font>
-              </View>
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
-      <View
-        style={{ width: "100%", borderWidth: 1, borderColor: "#F4F6F9" }}
-      ></View>
-      {movableGuest && !dismissedNotices.includes("guest-transfer") ? (
-        <View
-          style={{
-            marginTop: 10,
-            padding: 12,
-            borderRadius: 12,
-            backgroundColor: "#EAF7EE",
-            borderWidth: 1,
-            borderColor: "#BFE3C9",
-          }}
-        >
-          <Text style={{ color: "#1E4D2B", fontSize: 13, lineHeight: 18 }}>
-            {t("guestTransferBanner", {
-              number: movableGuest.reports,
-              defaultValue:
-                "{{number}} report(s) were created on this device before you signed in. They are not part of your account yet.",
-            })}
-          </Text>
-          <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
-            <TouchableOpacity onPress={reviewGuestTransfer} disabled={transferBusy}>
-              <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
-                {t("historyOfferReview", { defaultValue: "Review…" })}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setDismissedNotices((prev) => [...prev, "guest-transfer"])}
-            >
-              <Text style={{ color: "#92979f", fontWeight: "bold" }}>
-                {t("historyNoticeHide", { defaultValue: "Hide" })}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : null}
-      {protectionNotices
-        .filter((notice) => !dismissedNotices.includes(notice.key))
-        .map((notice) => (
-          <View
-            key={notice.key}
-            style={{
-              marginTop: 10,
-              padding: 12,
-              borderRadius: 12,
-              backgroundColor: "#EEF6FB",
-              borderWidth: 1,
-              borderColor: "#C9E2F2",
-            }}
-          >
-            <Text style={{ color: "#1F3F5C", fontSize: 13, lineHeight: 18 }}>{notice.text}</Text>
-            <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
-              {notice.canRecheck ? (
-                <TouchableOpacity onPress={recheckRecovery} disabled={recheckBusy}>
-                  <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
-                    {t("historyRecoveryCheckAgain", { defaultValue: "Check again" })}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              <TouchableOpacity
-                onPress={() => setDismissedNotices((prev) => [...prev, notice.key])}
-              >
-                <Text style={{ color: "#92979f", fontWeight: "bold" }}>
-                  {t("historyNoticeHide", { defaultValue: "Hide" })}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
-      {offers
-        .filter((offer) => !dismissedOffers.includes(offerKey(offer)))
-        .map((offer) => (
-          <View
-            key={offerKey(offer)}
-            style={{
-              marginTop: 10,
-              padding: 12,
-              borderRadius: 12,
-              backgroundColor: "#FFF8E5",
-              borderWidth: 1,
-              borderColor: "#F0D6BA",
-            }}
-          >
-            <Text style={{ color: "#6B4E00", fontSize: 13, lineHeight: 18 }}>
-              {t("historyRecoveredOffer", {
-                number: offer.count,
-                defaultValue:
-                  "{{number}} report(s) from an earlier version of Health Age were found on this computer while your account was signed in. That is not proof they are yours. Review them to decide whether to add them to your account.",
-              })}
-            </Text>
-            <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
-              <TouchableOpacity onPress={() => reviewOffer(offer)} disabled={offerBusy}>
-                <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
-                  {t("historyOfferReview", { defaultValue: "Review…" })}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setDismissedOffers((prev) => [...prev, offerKey(offer)])}
-              >
-                <Text style={{ color: "#92979f", fontWeight: "bold" }}>
-                  {t("historyOfferNotNow", { defaultValue: "Not now" })}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "center",
-          alignItems: "center",
-          marginVertical: 10,
-          gap: 10,
-          width: "100%",
-        }}
-      >
-        <Button
-          title="Hs_List"
-          style={{ padding: 5 }}
-          // `inactive`, not `disabled`: the unselected tab must look pale but stay clickable over its whole box.
-          inactive={tab == "Group"}
-          onPress={() => {
-            setTab("List");
-            if (tab == "Group") {
-              setIsSelectAll(false);
-            }
-          }}
-        ></Button>
-        <Button
-          onPress={() => {
-            setTab("Group");
-            setFilterModalVisible(false);
-            if (tab == "List") {
-              setIsSelectAll(false);
-            }
-          }}
-          inactive={tab == "List"}
-          title="Hs_Group"
-          style={{ padding: 5 }}
-        ></Button>
-      </View>
-
-      {isSelectAll ? (
-        <>
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <TouchableOpacity
-              onPress={() => {
-                setIsSelectAll(false);
-                setSelectedReportIds([]);
-                setSelectedGroupIdsToDelete([]);
-              }}
-            >
-              <Font
-                text={`Hs_Cancel`}
-                style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-              ></Font>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                tab == "Group"
-                  ? handleSelectAllToggleForGroups(visibleGroups)
-                  : handleSelectAllToggle(reports);
-              }}
-            >
-              <Font
-                text={`Hs_SelectAll`}
-                style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-              ></Font>
-            </TouchableOpacity>
-          </View>
-        </>
-      ) : tab == "Group" ? (
-        groupsArray.length > 0 ? (
-          <>
+          ) : hasItems ? (
             <View
               style={{
                 flexDirection: "row",
-                justifyContent: "space-between",
                 alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
               }}
             >
-              <View style={{ flexDirection: "row" }}>
-                <Font
-                  text={`total`}
-                  style={{ fontSize: 11, color: "#92979f" }}
-                ></Font>
-                <Font
-                  text={" " + `${reportsLength}` + " "}
-                  style={{ fontSize: 11, color: "#92979f" }}
-                ></Font>
-                <Font
-                  text={`reports`}
-                  style={{ fontSize: 11, color: "#92979f" }}
-                ></Font>
-              </View>
-              <View
-                style={{ flexDirection: "row", gap: 10, alignItems: "center" }}
-              >
-                <TouchableOpacity onPress={() => setIsSelectAll(true)}>
-                  <Font
-                    text={`select`}
-                    style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-                  ></Font>
-                </TouchableOpacity>
-                {/* <View
-                style={{
-                  padding: 10,
-                  borderWidth: 1,
-                  borderColor: "#EAECF1",
-                  borderRadius: 999999,
-                }}
-              >
-                <Image
-                  source={icons.edit}
-                  style={{ width: 14, height: 14 }}
-                ></Image>
-              </View> */}
+              <HText style={{ fontSize: 13.5, color: historyColors.muted, flexShrink: 1 }}>
+                {inGroupTab ? groupCountText : listCountText}
+              </HText>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <ViewModeToggle
+                  value={viewMode}
+                  onChange={setViewMode}
+                  cardsLabel={t("historyViewCards", { defaultValue: "Card view" })}
+                  tableLabel={t("historyViewTable", { defaultValue: "Table view" })}
+                />
+                {inGroupTab ? (
+                  <ActionButton compact icon="add" label={t("Hs_NewGroup")} onPress={openNewGroup} />
+                ) : null}
+                {hasItems ? (
+                  <ActionButton
+                    variant="secondary"
+                    compact
+                    icon="checkbox-outline"
+                    label={t("select")}
+                    onPress={() => setIsSelectAll(true)}
+                  />
+                ) : null}
               </View>
             </View>
-          </>
-        ) : (
-          <></>
-        )
-      ) : tab == "List" ? (
-        reports.length > 0 ? (
-          <>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              {/* <Font
-                text={`Total ${reports.length} reports`}
-                style={{ fontSize: 11, color: "#92979f" }}
-              ></Font> */}
-              <View style={{ flexDirection: "row" }}>
-                <Font
-                  text={`total`}
-                  style={{ fontSize: 11, color: "#92979f" }}
-                ></Font>
-                <Font
-                  text={" " + `${reportsLength}` + " "}
-                  style={{ fontSize: 11, color: "#92979f" }}
-                ></Font>
-                <Font
-                  text={`reports`}
-                  style={{ fontSize: 11, color: "#92979f" }}
-                ></Font>
-              </View>
-              <View
-                style={{ flexDirection: "row", gap: 10, alignItems: "center" }}
-              >
-                <TouchableOpacity onPress={() => setIsSelectAll(true)}>
-                  <Font
-                    text={`select`}
-                    style={{ fontWeight: 500, fontSize: 16, color: "#0C9FD5" }}
-                  ></Font>
-                </TouchableOpacity>
-                {/* <View
-                style={{
-                  padding: 10,
-                  borderWidth: 1,
-                  borderColor: "#EAECF1",
-                  borderRadius: 999999,
-                }}
-              >
-                <Image
-                  source={icons.edit}
-                  style={{ width: 14, height: 14 }}
-                ></Image>
-              </View> */}
-              </View>
-            </View>
-          </>
-        ) : (
-          <></>
-        )
-      ) : (
-        <></>
-      )}
-      <ScrollView>
-        <View
-          style={{
-            flexDirection: "column",
-            justifyContent: "center",
-            paddingBottom: 200,
-          }}
-        >
+          ) : null}
+
           {tab == "List" ? (
             reports.length ? (
-              <View>
-                {reports.map((val, index) => {
-                  const reportDetails = safeJsonParse<any>(val.report_data, {});
-                  const answersArray = safeJsonParse<any[]>(val.answers, []);
-  // F7: Removed log containing complete reportDetails (sensitive health information)
-                  const displayName =
-                    reportDetails?.name ??
-                    reportDetails?.Name ??
-                    (val as any)?.user_name ??
-                    (val as any)?.userName ??
-                    "Unknown";
-                  const displayGender =
-                    reportDetails?.gender ?? reportDetails?.Gender ?? "Unknown";
-                  const displayAge = reportDetails?.age ?? reportDetails?.Age ?? "-";
-                  const displayHeight =
-                    reportDetails?.height ?? reportDetails?.Height ?? "-";
-                  const displayWeight =
-                    reportDetails?.weight ?? reportDetails?.Weight ?? "-";
-                  const displayHealthAge =
-                    reportDetails?.healthAge ??
-                    reportDetails?.HealthAge ??
-                    reportDetails?.health_age ??
-                    "-";
-
-                  return (
-                    <TouchableOpacity
-                      onPress={() => {
-                        if (isSelectAll) {
-                          handleCheckboxToggle(val.id);
-                          return;
-                        }
-                        navigateToReport(reportDetails, answersArray, val.id, val.date);
-                      }}
-                      key={index}
-                      style={{
-                        borderWidth: 1,
-                        borderColor: isSelected(val.id) ? "#284374" : "#F2F5F9",
-                        backgroundColor: isSelected(val.id)
-                          ? "#dfe9f0"
-                          : "white",
-                        borderRadius: 20,
-                        padding: 10,
-                        marginVertical: 10,
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                        }}
-                      >
-                        <Font
-                          text={String(displayName)}
-                          style={{
-                            color: "#274273",
-                            fontWeight: 700,
-                            fontSize: 16,
-                          }}
-                        ></Font>
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 4,
-                          }}
-                        >
-                          <Font
-                            text={val.date}
-                            style={{
-                              color: "#92979f",
-                              fontWeight: 400,
-                              fontSize: 11,
-                            }}
-                          ></Font>
-                          {isSelectAll && (
-                            <CheckBox
-                              value={isSelected(val.id)}
-                              setValue={() => handleCheckboxToggle(val.id)}
-                            ></CheckBox>
-                          )}
-                        </View>
-                      </View>
-                      <View
-                        style={{
-                          backgroundColor: "#EFF4F780",
-                          borderRadius: 20,
-                          padding: 5,
-                          marginVertical: 10,
-                          alignSelf: "flex-start",
-                        }}
-                      >
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            gap: 20,
-                          }}
-                        >
-                          <Font
-                            text={String(displayGender)}
-                            style={{
-                              color: "#274273",
-                              fontWeight: 500,
-                              fontSize: 11,
-                            }}
-                          ></Font>
-                          <Font
-                            text={String(displayAge)}
-                            style={{
-                              color: "#274273",
-                              fontWeight: 500,
-                              fontSize: 11,
-                            }}
-                          ></Font>
-                          <Font
-                            text={String(displayHeight)}
-                            style={{
-                              color: "#274273",
-                              fontWeight: 500,
-                              fontSize: 11,
-                            }}
-                          ></Font>
-                          <Font
-                            text={String(displayWeight)}
-                            style={{
-                              color: "#274273",
-                              fontWeight: 500,
-                              fontSize: 11,
-                            }}
-                          ></Font>
-                        </View>
-                      </View>
-
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          gap: 20,
-                        }}
-                      >
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Font
-                            text="Rs_HealthAge"
-                            style={{
-                              color: "#274273",
-                              fontWeight: 700,
-                              fontSize: 12,
-                            }}
-                          ></Font>
-                          <Font
-                            text={` : ${String(displayHealthAge)}`}
-                            style={{
-                              color: "#274273",
-                              fontWeight: 700,
-                              fontSize: 12,
-                            }}
-                          ></Font>
-                        </View>
-                        <TouchableOpacity
-                          onPress={() => {
-                            navigateToReport(reportDetails, answersArray, val.id, val.date);
-                          }}
-                          style={{
-                            flexDirection: "row",
-                            justifyContent: "center",
-                            alignItems: "center",
-                            gap: 4,
-                          }}
-                        >
-                          <Font
-                            text="Hs_View"
-                            style={{
-                              color: "#0B9FD4",
-                              fontWeight: 500,
-                              fontSize: 13,
-                            }}
-                          ></Font>
-                          <Image
-                            source={icons.Arrow}
-                            style={{
-                              width: 10,
-                              height: 16,
-                              ...forwardIcon(),
-                            }}
-                          ></Image>
-                        </TouchableOpacity>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={{ gap: 8 }}>
+                {viewMode === "table" ? (
+                  <ReportTable items={reportEntries} selecting={isSelectAll} wide={tableWide} />
+                ) : (
+                  <CardGrid columns={columns}>
+                    {reportEntries.map((entry) => (
+                      <ReportCard
+                        key={entry.id}
+                        display={entry.display}
+                        date={entry.date}
+                        selecting={isSelectAll}
+                        selected={entry.selected}
+                        onPress={entry.onPress}
+                        onView={entry.onView}
+                      />
+                    ))}
+                  </CardGrid>
+                )}
                 {hasMore && (
-                  <TouchableOpacity
-                    onPress={loadMore}
-                    style={{ padding: 10, alignItems: "center" }}
-                  >
-                    <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
-                      {isLoadingMore ? "Loading..." : "Load More"}
-                    </Text>
-                  </TouchableOpacity>
+                  <View style={{ alignItems: "center", paddingTop: 4 }}>
+                    <ActionButton
+                      variant="secondary"
+                      label={isLoadingMore ? t("loading") : t("historyLoadMore", { defaultValue: "Load more" })}
+                      loading={isLoadingMore}
+                      onPress={loadMore}
+                      style={{ minWidth: 200 }}
+                    />
+                  </View>
                 )}
               </View>
             ) : historyStatus === "loading" ? (
               // First read still in flight: say so instead of flashing "Nothing yet".
-              <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
-                <ActivityIndicator size="large" color="#0B9FD4" />
-                <Text style={{ color: "#92979f" }}>{t("loading")}</Text>
-              </View>
+              <StateMessage loading title={t("loading")} />
             ) : historyStatus === "error" ? (
               // A failed read is NOT an empty history. Nothing was deleted; offer a retry.
-              <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
-                <Text style={{ color: "#262F40", fontSize: 16, fontWeight: "600", textAlign: "center" }}>
-                  {historyError === "unreadable"
+              <StateMessage
+                title={
+                  historyError === "unreadable"
                     ? t("historyUnreadable", {
                         defaultValue:
                           "Your saved reports could not be read. They have not been deleted or changed.",
@@ -1422,602 +1269,348 @@ const HistoryScreen: React.FC = () => {
                     : t("historyLoadFailed", {
                         defaultValue:
                           "Your reports could not be loaded right now. They have not been deleted.",
-                      })}
-                </Text>
-                <TouchableOpacity onPress={() => fetchReports(true)} style={{ padding: 10 }}>
-                  <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>{t("retryLabel")}</Text>
-                </TouchableOpacity>
-              </View>
+                      })
+                }
+                actionLabel={t("retryLabel")}
+                onAction={() => fetchReports(true)}
+              />
+            ) : activeFilterCount > 0 ? (
+              // Reports exist (or may), but none match what was typed / chosen.
+              <EmptyState
+                icon="search-outline"
+                title={t("historyNoMatchTitle", { defaultValue: "No matching reports" })}
+                message={t("historyNoMatchBody", {
+                  defaultValue: "No report matches your search or filters. Try a different name or clear the filters.",
+                })}
+                actionLabel={t("Fs_ClearAll")}
+                onAction={clearAllFilters}
+              />
             ) : (
-              <View
-                style={{
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  alignItems: "center",
-                }}
-              >
-                <View
-                  style={{ flexDirection: "row", justifyContent: "center" }}
-                >
-                  <Image
-                    source={icons.NothingYet}
-                    style={{ width: 225, height: 150 }}
-                  ></Image>
-                </View>
-                <Font
-                  text="Hs_Nothing"
-                  style={{ fontSize: 18, fontWeight: 600, color: "#262F40" }}
-                ></Font>
-                <Font
-                  text="Hs_NothingDesc"
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 400,
-                    color: "#262F40",
-                    textAlign: "center",
-                  }}
-                ></Font>
+              <EmptyState image={icons.NothingYet} title={t("Hs_Nothing")} message={t("Hs_NothingDesc")}>
                 {showNothingFoundHint ? (
                   // The automatic check for earlier-version history found nothing. Said plainly, with
                   // its limit, because the check is a heuristic and can miss older history.
-                  <View style={{ marginTop: 16, paddingHorizontal: 12, alignItems: "center", gap: 8 }}>
-                    <Text style={{ color: "#5B6573", fontSize: 12, lineHeight: 17, textAlign: "center" }}>
+                  <View style={{ marginTop: 4, alignItems: "center", gap: 4 }}>
+                    <HText style={{ color: historyColors.muted, fontSize: 12.5, lineHeight: 18, textAlign: "center" }}>
                       {t("historyRecoveryNothingFound", {
                         defaultValue:
                           "No history from earlier versions of the desktop app was found automatically. This check can miss older history, so that does not mean none was saved.",
                       })}
-                    </Text>
-                    <TouchableOpacity onPress={recheckRecovery} disabled={recheckBusy}>
-                      <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>
-                        {t("historyRecoveryCheckAgain", { defaultValue: "Check again" })}
-                      </Text>
-                    </TouchableOpacity>
+                    </HText>
+                    <ActionButton
+                      variant="ghost"
+                      compact
+                      label={t("historyRecoveryCheckAgain", { defaultValue: "Check again" })}
+                      onPress={recheckRecovery}
+                      disabled={recheckBusy}
+                    />
                   </View>
                 ) : null}
-              </View>
+              </EmptyState>
             )
           ) : groupsError && groupsArray.length === 0 ? (
             // The groups could not be read. That is NOT "no groups": say so and offer a retry. Nothing
             // was deleted (see database.ts for the one-off preparation that can delay groups).
-            <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
-              <Text style={{ color: "#262F40", fontSize: 16, fontWeight: "600", textAlign: "center" }}>
-                {groupsError === "unavailable"
+            <StateMessage
+              title={
+                groupsError === "unavailable"
                   ? t("historyGroupsUnavailable", {
                       defaultValue:
                         "Groups are temporarily unavailable on this device. Your reports and groups have not been deleted.",
                     })
                   : t("historyGroupLoadFailed", {
                       defaultValue: "This group could not be loaded right now. Nothing has been deleted.",
-                    })}
-              </Text>
-              <TouchableOpacity onPress={() => GetAllGroupsAvailable()} style={{ padding: 10 }}>
-                <Text style={{ color: "#0B9FD4", fontWeight: "bold" }}>{t("retryLabel")}</Text>
-              </TouchableOpacity>
-            </View>
+                    })
+              }
+              actionLabel={t("retryLabel")}
+              onAction={() => GetAllGroupsAvailable()}
+            />
           ) : visibleGroups.length ? (
-            visibleGroups.map((val, index) => (
-              <TouchableOpacity
-                onPress={() => {
-                  if (isSelectAll) {
-                    handleCheckboxToggleForGroups(val.id);
-                    return;
-                  }
-                  navigation.navigate("GroupDetailsScreen", {
-                    groupName: val.name,
-                    groupId: val.id,
-                  });
-                }}
-                key={index}
-                style={{
-                  borderWidth: 1,
-                  borderColor: isSelectedGroup(val.id) ? "#284374" : "#F2F5F9",
-                  backgroundColor: isSelectedGroup(val.id)
-                    ? "#dfe9f0"
-                    : "white",
-                  borderRadius: 20,
-                  padding: 10,
-                  marginVertical: 10,
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Font
-                    text={val.name}
-                    style={{
-                      color: "#274273",
-                      fontWeight: 700,
-                      fontSize: 16,
-                    }}
-                  ></Font>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                    }}
-                  >
-                    <Font
-                      text={val.created_at}
-                      style={{
-                        color: "#92979f",
-                        fontWeight: 400,
-                        fontSize: 11,
-                      }}
-                    ></Font>
-                    {isSelectAll && (
-                      <CheckBox
-                        value={isSelectedGroup(val.id)}
-                        setValue={() => handleCheckboxToggleForGroups(val.id)}
-                      ></CheckBox>
-                    )}
-                  </View>
-                </View>
-
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    gap: 20,
-                    marginTop: 10,
-                  }}
-                >
-                  <View
-                    style={{ flexDirection: "row", justifyContent: "center" }}
-                  >
-                    <Font
-                      text={`${val.report_count} `}
-                      style={{
-                        color: "#274273",
-                        fontWeight: 700,
-                        fontSize: 12,
-                      }}
-                    ></Font>
-                    <Font
-                      text="Hs_Reports"
-                      style={{
-                        color: "#274273",
-                        fontWeight: 700,
-                        fontSize: 12,
-                      }}
-                    ></Font>
-                  </View>
-                  <View
-                    style={{ flexDirection: "row", alignItems: "center", gap: 16 }}
-                  >
-                    <TouchableOpacity
-                      onPress={() => handleExport(val.id, val.name)}
-                      disabled={exportingGroupId !== null}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${t("exportCsv")}: ${val.name}`}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        opacity: exportingGroupId !== null ? 0.5 : 1,
-                      }}
-                    >
-                      <Image
-                        source={icons.csv}
-                        style={{ width: 16, height: 16 }}
-                        resizeMode="contain"
-                      />
-                      <Font
-                        text="exportCsv"
-                        style={{ color: "#0B9FD4", fontWeight: 500, fontSize: 13 }}
-                      ></Font>
-                    </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      navigation.navigate("GroupDetailsScreen", {
-                        groupName: val.name,
-                        groupId: val.id,
-                      });
-                    }}
-                    // onPress={() =>
-                    //   navigation.navigate("GroupDetailsScreen", {
-                    //     groupName: val.name,
-                    //     groupId: val.id,
-                    //   })
-                    // }
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "center",
-                      alignItems: "center",
-                      gap: 4,
-                    }}
-                  >
-                    <Font
-                      text="Hs_View"
-                      style={{
-                        color: "#0B9FD4",
-                        fontWeight: 500,
-                        fontSize: 13,
-                      }}
-                    ></Font>
-                    <Image
-                      source={icons.Arrow}
-                      style={{
-                        width: 10,
-                        height: 16,
-                        ...forwardIcon(),
-                      }}
-                    ></Image>
-                  </TouchableOpacity>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))
+            viewMode === "table" ? (
+              <GroupTable
+                items={groupEntries}
+                selecting={isSelectAll}
+                wide={tableWide}
+                exportBusy={exportingGroupId !== null}
+              />
+            ) : (
+              <CardGrid columns={columns}>
+                {groupEntries.map((entry) => (
+                  <GroupCard
+                    key={entry.id}
+                    name={entry.name}
+                    reportCount={entry.reportCount}
+                    createdAt={entry.createdAt}
+                    selecting={isSelectAll}
+                    selected={entry.selected}
+                    exporting={entry.exporting}
+                    exportBusy={exportingGroupId !== null}
+                    onPress={entry.onPress}
+                    onView={entry.onView}
+                    onExport={entry.onExport}
+                  />
+                ))}
+              </CardGrid>
+            )
+          ) : groupsArray.length > 0 ? (
+            // Groups exist, but none match the search box.
+            <EmptyState
+              icon="search-outline"
+              title={t("historyNoGroupMatchTitle", { defaultValue: "No matching groups" })}
+              message={t("historyNoGroupMatchBody", {
+                defaultValue: "No group name matches your search. Try a different name.",
+              })}
+              actionLabel={t("historyClearSearch", { defaultValue: "Clear search" })}
+              onAction={() => setGroupListSearch("")}
+            />
+          ) : !groupsLoaded ? (
+            <StateMessage loading title={t("loading")} />
           ) : (
-            <>
-              <View
-                style={{
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  marginTop: 40,
-                  gap: 10,
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "center",
-                    alignItems: "center",
-                  }}
-                >
-                  <Font text="Hs_Nothing"></Font>
-                </View>
-              </View>
-            </>
+            // No groups yet: explain what a group is and offer to make the first one right here.
+            <EmptyState
+              icon="folder-open-outline"
+              title={t("historyNoGroupsTitle", { defaultValue: "No groups yet" })}
+              message={t("historyNoGroupsBody", {
+                defaultValue:
+                  "Groups keep related reports together, such as a family, a clinic day or a health camp, so you can open them and export them to CSV as a set.",
+              })}
+              actionLabel={t("Hs_NewGroup")}
+              actionIcon="add"
+              onAction={openNewGroup}
+            />
           )}
         </View>
       </ScrollView>
-      {tab == "Group" && !isSelectAll && (
-        <View
-          style={{
-            position: "absolute",
-            bottom: 0,
-            right: 0,
-            left: 0,
-            padding: 10,
-          }}
-        >
-          <Button
-            title="Hs_Create"
-            style={{ padding: 10 }}
+
+      {isSelectAll ? (
+        <BottomBar>
+          {layoutWidth >= 520 ? (
+            <HText numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: historyColors.navy }}>
+              {`${selectedCount} ${t("Hs_ItemsSelected")}`}
+            </HText>
+          ) : null}
+          <ActionButton
+            grow
+            variant="secondary"
+            icon={inGroupTab ? "close" : "folder-open-outline"}
+            // title={tab == "Group" ? "Hs_Cancel" : "Hs_Group"}
+            label={inGroupTab ? t("Hs_Cancel") : t("Hs_Group")}
+            disabled={!inGroupTab && selectedReportIds.length === 0}
             onPress={() => {
-              setIsGroupModalVisible(true);
-              setIsNewGroupPressed(true);
-            }}
-          ></Button>
-        </View>
-      )}
-
-      <Modal
-        isVisible={isModalVisible}
-        onBackdropPress={toggleModal}
-        // Android Back and web Escape close the sheet; react-native-modal ignores both without this.
-        onBackButtonPress={toggleModal}
-        onSwipeComplete={toggleModal}
-        swipeDirection="down"
-        style={styles.modal}
-      >
-        <View style={styles.modalContent}>
-          <Font
-            text="Hs_Confirmation"
-            style={{ color: "#274273", fontSize: 18, fontWeight: 700 }}
-          ></Font>
-          <View
-            style={{
-              width: "100%",
-              borderWidth: 1,
-              borderColor: "#F4F6F9",
-              marginVertical: 10,
-            }}
-          ></View>
-          <View
-            style={{
-              flexDirection: "column",
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          >
-            <Image
-              source={icons.deleteModal}
-              style={{ width: 180, height: 120 }}
-            ></Image>
-            <Font
-              text="Hs_Confirmation"
-              style={{
-                textAlign: "center",
-                color: "#262F40",
-                fontSize: 18,
-                fontWeight: 500,
-              }}
-            ></Font>
-          </View>
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "center",
-              gap: 10,
-              marginVertical: 20,
-            }}
-          >
-            <Button
-              type="cancel"
-              title="Hs_Cancel"
-              style={{ padding: 10 }}
-              onPress={() => {
-                toggleModal();
-              }}
-            ></Button>
-            <Button
-              type="delete"
-              title="Hs_Delete"
-              style={{ padding: 10 }}
-              onPress={async () => {
-                if (tab == "Group") {
-                  await deleteGroupByArrayOfId();
-                } else {
-                  await deleteItemByArrayOfId(selectedReportIds);
+              if (tab == "Group") {
+                setIsSelectAll(false);
+                setSelectedReportIds([]);
+                setSelectedGroupIdsToDelete([]);
+              } else {
+                if (selectedReportIds.length > 0) {
+                  setIsGroupModalVisible(true);
                 }
-                toggleModal();
-              }}
-            ></Button>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Group modal  */}
-      <Modal
-        isVisible={isGroupModalVisible}
-        onBackdropPress={toggleGroupModal}
-        onBackButtonPress={toggleGroupModal}
-        onSwipeComplete={toggleGroupModal}
-        swipeDirection="down"
-        style={styles.modal}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}
-        >
-          <View
-            style={[
-              styles.modalContent,
-              {
-                // A hardcoded 600 was taller than the viewport itself on small
-                // phones (e.g. 320x568) - this is a bottom-sheet modal, so the
-                // excess just pushed its top (title, search) off-screen. Capping
-                // to a fraction of the actual window height keeps it on-screen at
-                // any size while still giving the group list room to scroll.
-                height: isExistingGroupPressed
-                  ? Math.min(600, windowHeight * 0.75)
-                  : "auto",
-              },
-            ]}
-          >
-          <Font
-            text={
-              isNewGroupPressed
-                ? "Hs_NewGroup"
-                : isExistingGroupPressed
-                ? "Hs_ExistingGroup"
-                : "Hs_Group"
-            }
-            style={{ color: "#274273", fontSize: 18, fontWeight: 700 }}
-          ></Font>
-          <View
-            style={{
-              width: "100%",
-              borderWidth: 1,
-              borderColor: "#F4F6F9",
-              marginVertical: 10,
+              }
             }}
-          ></View>
-          {isNewGroupPressed ? (
-            <>
-              <CustomInput
-                title="Hs_GroupName"
-                placeHolder={t("Hs_EnterGroupName")}
-                value={newGroupName}
-                onChangeText={(val) => setNewGroupName(val)}
-              ></CustomInput>
+            style={layoutWidth >= 520 ? { flexGrow: 0, flexBasis: 160 } : undefined}
+          />
+          <ActionButton
+            grow
+            variant="danger"
+            icon="trash-outline"
+            label={t("Hs_Delete")}
+            disabled={selectedCount === 0}
+            onPress={() => {
+              if (selectedCount > 0) {
+                toggleModal();
+              }
+            }}
+            style={layoutWidth >= 520 ? { flexGrow: 0, flexBasis: 160 } : undefined}
+          />
+        </BottomBar>
+      ) : null}
+
+      {/* Delete confirmation */}
+      <ConfirmDialog
+        visible={isModalVisible}
+        title={t("Hs_Confirmation")}
+        message={
+          inGroupTab
+            ? t("historyDeleteGroupsMessage", {
+                number: selectedGroupIdsToDelete.length,
+                defaultValue: "{{number}} group(s) will be deleted. The reports inside them are kept.",
+              })
+            : t("historyDeleteReportsMessage", {
+                number: selectedReportIds.length,
+                defaultValue: "{{number}} report(s) will be deleted.",
+              })
+        }
+        confirmLabel={t("Hs_Delete")}
+        cancelLabel={t("Hs_Cancel")}
+        onCancel={toggleModal}
+        onConfirm={async () => {
+          if (tab == "Group") {
+            await deleteGroupByArrayOfId();
+          } else {
+            await deleteItemByArrayOfId(selectedReportIds);
+          }
+          toggleModal();
+        }}
+      />
+
+      {/* Group dialog: choose New / Existing, name a new group, or pick an existing one */}
+      <DialogSheet
+        visible={isGroupModalVisible}
+        onClose={toggleGroupModal}
+        title={t(
+          isNewGroupPressed ? "Hs_NewGroup" : isExistingGroupPressed ? "Hs_ExistingGroup" : "Hs_Group"
+        )}
+        subtitle={
+          isNewGroupPressed || isExistingGroupPressed
+            ? selectedReportIds.length > 0
+              ? t("historyGroupSelectedReports", {
+                  number: selectedReportIds.length,
+                  defaultValue: "{{number}} selected report(s) will be added.",
+                })
+              : undefined
+            : t("historyGroupChooseHint", {
+                defaultValue: "Put the selected reports in a new group or in one you already have.",
+              })
+        }
+      >
+        {isNewGroupPressed ? (
+          <>
+            <View style={{ gap: 8 }}>
+              <HText style={{ fontSize: 13, fontWeight: "600", color: historyColors.muted }}>
+                {t("Hs_GroupName")}
+              </HText>
               <View
                 style={{
-                  flexDirection: "row",
+                  minHeight: 48,
                   justifyContent: "center",
-                  gap: 10,
-                  marginVertical: 20,
+                  paddingHorizontal: 14,
+                  borderRadius: historyRadius.control,
+                  borderWidth: 1.5,
+                  borderColor: groupNameInvalid ? historyColors.danger : newGroupName ? historyColors.brand : historyColors.border,
+                  backgroundColor: historyColors.surface,
                 }}
               >
-                <Button
-                  onPress={() => {
-                    setIsGroupModalVisible(false);
-                    setIsNewGroupPressed(false);
-                    setNewGroupName("");
-                  }}
-                  type="cancel"
-                  title="Hs_Cancel"
-                  style={{ padding: 10 }}
-                ></Button>
-                <Button
-                  // disabled={!newGroupName}
-                  title="Hs_Create"
-                  style={{ padding: 10 }}
-                  onPress={() => createAndAddToGroup()}
-                ></Button>
-              </View>
-            </>
-          ) : isExistingGroupPressed ? (
-            <>
-              <View
-                style={{
-                  width: "100%",
-                  borderWidth: 1,
-                  borderColor: "#dfe9f0",
-                  backgroundColor: "#f4f6f9",
-                  borderRadius: 99999,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  padding: 5,
-                }}
-              >
-                <LinearGradient
-                  colors={["#1195CD", "#2B5EA2"]}
-                  style={{
-                    padding: 10,
-                    borderRadius: 99999,
-                    backgroundColor: "#1195CD",
-                  }}
-                >
-                  <Image
-                    source={icons.search}
-                    style={{ width: 14, height: 14 }}
-                  ></Image>
-                </LinearGradient>
                 <TextInput
-                  value={searchGroupName}
-                  placeholder={t("Hs_Search")}
-                  placeholderTextColor={"#b2b2b2"}
-                  onChangeText={(val) => setSearchGroupName(val)}
-                  style={{ padding: 10 }}
+                  value={newGroupName}
+                  onChangeText={(val) => {
+                    setNewGroupName(val);
+                    if (groupNameInvalid) setGroupNameInvalid(false);
+                  }}
+                  placeholder={t("Hs_EnterGroupName")}
+                  placeholderTextColor={historyColors.faint}
+                  accessibilityLabel={t("Hs_GroupName")}
+                  returnKeyType="done"
+                  onSubmitEditing={() => createAndAddToGroup()}
+                  style={[
+                    { fontSize: 15, fontFamily: historyFontFamily, color: historyColors.ink, paddingVertical: 10 },
+                    noOutline,
+                  ]}
                 />
               </View>
-
-              <ScrollView
-                contentContainerStyle={{ flexGrow: 1 }}
-                keyboardShouldPersistTaps="handled"
-              >
-                {groupsArray.map((val, index) => (
-                  <TouchableOpacity
-                    onPress={() => {
-                      setSelectedGroupIdsToAddReport(val.id);
-                    }}
-                    key={index}
-                    style={{
-                      width: "100%",
-                      // flex:1,
-                      borderWidth: 1,
-                      backgroundColor: isSelectedGroupToAddAReport(val.id)
-                        ? "#dfe9f0"
-                        : "white",
-                      borderColor: isSelectedGroupToAddAReport(val.id)
-                        ? "#274273"
-                        : "#F2F5F9",
-                      borderRadius: 20,
-                      padding: 10,
-                      marginVertical: 10,
-                    }}
-                  >
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        gap: 20,
-                      }}
-                    >
-                      <Font
-                        text={val.name}
-                        style={{
-                          color: "#274273",
-                          fontWeight: 700,
-                          fontSize: 16,
-                        }}
-                      ></Font>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 10,
-                        }}
-                      >
-                        <Font
-                          text={val.created_at}
-                          style={{
-                            color: "#92979f",
-                            fontWeight: 400,
-                            fontSize: 11,
-                          }}
-                        ></Font>
-                        <CheckBox
-                          value={isSelectedGroupToAddAReport(val.id)}
-                          setValue={() =>
-                            setSelectedGroupIdsToAddReport(val.id)
-                          }
-                        ></CheckBox>
-                      </View>
-                    </View>
-
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        gap: 20,
-                        marginTop: 10,
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Font
-                          text={`${val.report_count} `}
-                          style={{
-                            color: "#274273",
-                            fontWeight: 700,
-                            fontSize: 12,
-                          }}
-                        ></Font>
-                        <Font
-                          text="reports"
-                          style={{
-                            color: "#274273",
-                            fontWeight: 700,
-                            fontSize: 12,
-                          }}
-                        ></Font>
-                      </View>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "center",
-                  gap: 10,
-                  marginVertical: 20,
+              {groupNameInvalid ? (
+                <HText style={{ fontSize: 13, color: historyColors.dangerDark }}>
+                  {t("validation.fieldRequired", { field: t("Hs_GroupName") })}
+                </HText>
+              ) : selectedReportIds.length === 0 ? (
+                <HText style={{ fontSize: 13, color: historyColors.muted, lineHeight: 19 }}>
+                  {t("historyGroupEmptyHint", {
+                    defaultValue: "The group is created empty. You can add reports to it later.",
+                  })}
+                </HText>
+              ) : null}
+            </View>
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              <ActionButton
+                grow
+                variant="secondary"
+                label={t("Hs_Cancel")}
+                onPress={() => {
+                  setIsGroupModalVisible(false);
+                  setIsNewGroupPressed(false);
+                  setNewGroupName("");
                 }}
-              >
-                <Button
-                  onPress={() => {
-                    setIsNewGroupPressed(false);
-                    setNewGroupName("");
-                    setIsExistingGroupPressed(false);
-                    // setIsGroupModalVisible(false)
-                  }}
-                  type="cancel"
-                  title="Hs_Cancel"
-                  style={{ padding: 10 }}
-                ></Button>
-                <Button
-                  title="Hs_save"
-                  style={{ padding: 10 }}
-                  onPress={() => runGroupAction(async () => {
+              />
+              <ActionButton grow label={t("Hs_Create")} onPress={() => createAndAddToGroup()} />
+            </View>
+          </>
+        ) : isExistingGroupPressed ? (
+          <>
+            <SearchField
+              value={searchGroupName}
+              onChangeText={(val) => setSearchGroupName(val)}
+              placeholder={t("Hs_Search")}
+              clearLabel={t("historyClearSearch", { defaultValue: "Clear search" })}
+            />
+            <ScrollView
+              style={{ flexGrow: 0, maxHeight: 300 }}
+              contentContainerStyle={{ gap: 8 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              {existingGroupMatches.length === 0 ? (
+                <HText style={{ fontSize: 14, color: historyColors.muted, textAlign: "center", paddingVertical: 20 }}>
+                  {groupsArray.length === 0
+                    ? t("historyNoGroupsTitle", { defaultValue: "No groups yet" })
+                    : t("historyNoGroupMatchTitle", { defaultValue: "No matching groups" })}
+                </HText>
+              ) : (
+                existingGroupMatches.map((val: any, index: number) => {
+                  const chosen = isSelectedGroupToAddAReport(val.id);
+                  return (
+                    <Pressable
+                      key={val.id ?? index}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: chosen }}
+                      accessibilityLabel={val.name}
+                      onPress={() => {
+                        setSelectedGroupIdsToAddReport(val.id);
+                      }}
+                      style={(state) => ({
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                        padding: 12,
+                        borderRadius: historyRadius.control,
+                        borderWidth: chosen ? 2 : 1,
+                        borderColor: chosen ? historyColors.brand : historyColors.border,
+                        backgroundColor: chosen ? historyColors.tint : historyColors.surface,
+                        opacity: state.pressed ? 0.9 : 1,
+                      })}
+                    >
+                      <SelectIndicator selected={chosen} />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <HText numberOfLines={1} style={{ fontSize: 15, fontWeight: "700", color: historyColors.navy }}>
+                          {val.name}
+                        </HText>
+                        <HText numberOfLines={1} style={{ fontSize: 12.5, color: historyColors.muted }}>
+                          {`${val.report_count} ${t("Hs_Reports")}${val.created_at ? ` · ${val.created_at}` : ""}`}
+                        </HText>
+                      </View>
+                    </Pressable>
+                  );
+                })
+              )}
+            </ScrollView>
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              <ActionButton
+                grow
+                variant="secondary"
+                label={t("Hs_Cancel")}
+                onPress={() => {
+                  setIsNewGroupPressed(false);
+                  setNewGroupName("");
+                  setIsExistingGroupPressed(false);
+                }}
+              />
+              <ActionButton
+                grow
+                label={t("Hs_save")}
+                disabled={!selectedGroupIdsToAddReport}
+                onPress={() =>
+                  runGroupAction(async () => {
                     if (!selectedGroupIdsToAddReport) return;
                     try {
                       // Only this account's own reports, into this account's own group.
-                      await addReportsToGroup(
-                        selectedGroupIdsToAddReport,
-                        selectedReportIds
-                      );
+                      await addReportsToGroup(selectedGroupIdsToAddReport, selectedReportIds);
                     } catch (error) {
                       console.error("Failed to add the reports to the group:", error);
                       notify(
@@ -2039,113 +1632,72 @@ const HistoryScreen: React.FC = () => {
                     setIsGroupModalVisible(false);
                     setNewGroupName("");
                     setIsExistingGroupPressed(false);
-                  })}
-                ></Button>
-              </View>
-            </>
-          ) : (
-            <>
-              <TouchableOpacity
-                onPress={() => setIsNewGroupPressed(true)}
-                style={{
+                  })
+                }
+              />
+            </View>
+          </>
+        ) : (
+          <View style={{ gap: 10 }}>
+            {[
+              {
+                key: "new",
+                icon: "add-circle-outline" as IconName,
+                title: t("Hs_NewGroup"),
+                body: t("historyNewGroupDesc", { defaultValue: "Create a group and add the selected reports to it." }),
+                onPress: () => setIsNewGroupPressed(true),
+              },
+              {
+                key: "existing",
+                icon: "folder-open-outline" as IconName,
+                title: t("Hs_ExistingGroup"),
+                body: t("historyExistingGroupDesc", { defaultValue: "Add the selected reports to a group you already have." }),
+                onPress: () => setIsExistingGroupPressed(true),
+              },
+            ].map((option) => (
+              <Pressable
+                key={option.key}
+                accessibilityRole="button"
+                accessibilityLabel={option.title}
+                onPress={option.onPress}
+                style={(state) => ({
                   flexDirection: "row",
-                  justifyContent: "center",
-                  gap: 14,
-                  backgroundColor: "#f9fafc",
-                  marginVertical: 5,
-                  paddingVertical: 16,
-                  paddingHorizontal: 12,
-                  borderRadius: 999999,
-                  width: "100%",
                   alignItems: "center",
-                }}
+                  gap: 14,
+                  padding: 14,
+                  borderRadius: historyRadius.card - 2,
+                  borderWidth: 1,
+                  borderColor: historyColors.border,
+                  backgroundColor: state.pressed ? historyColors.tint : historyColors.surface,
+                })}
               >
-                <Font
-                  text="Hs_NewGroup"
+                <View
                   style={{
-                    color: "#0B9FD4",
-                    fontWeight: 500,
-                    fontSize: 16,
+                    width: 44,
+                    height: 44,
+                    borderRadius: historyRadius.control,
+                    backgroundColor: historyColors.tint,
+                    alignItems: "center",
+                    justifyContent: "center",
                   }}
-                ></Font>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setIsExistingGroupPressed(true)}
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "center",
-                  gap: 14,
-                  backgroundColor: "#f9fafc",
-                  marginVertical: 5,
-                  paddingVertical: 16,
-                  paddingHorizontal: 12,
-                  borderRadius: 999999,
-                  width: "100%",
-                  alignItems: "center",
-                }}
-              >
-                <Font
-                  text="Hs_ExistingGroup"
-                  style={{ color: "#274273", fontWeight: 500, fontSize: 16 }}
-                ></Font>
-              </TouchableOpacity>
-            </>
-          )}
+                >
+                  <Ionicons name={option.icon} size={22} color={historyColors.brand} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <HText style={{ fontSize: 16, fontWeight: "700", color: historyColors.navy }}>{option.title}</HText>
+                  <HText style={{ fontSize: 13, color: historyColors.muted, lineHeight: 19 }}>{option.body}</HText>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={historyColors.faint} style={flipIcon as any} />
+              </Pressable>
+            ))}
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        )}
+      </DialogSheet>
 
       <DeleteMessageModal
         visible={isDeleted}
         onClose={() => setIsDeleted(false)}
       ></DeleteMessageModal>
-      {isSelectAll && (
-        <View
-          style={{
-            position: "absolute",
-            bottom: 10,
-            left: 10,
-            right: 10,
-            // backgroundColor:"red",
-            flexDirection: "row",
-            justifyContent: "center",
-            gap: 10,
-            marginVertical: 20,
-          }}
-        >
-          <Button
-            // title="Hs_Group"
-            title={tab == "Group" ? "Hs_Cancel" : "Hs_Group"}
-            style={{ padding: 10 }}
-            onPress={() => {
-              if (tab == "Group") {
-                setIsSelectAll(false);
-                setSelectedReportIds([]);
-                setSelectedGroupIdsToDelete([]);
-              } else {
-                if (selectedReportIds.length > 0) {
-                  setIsGroupModalVisible(true);
-                }
-              }
-              // setIsDeletePressed(false);
-              // toggleModal();
-            }}
-          ></Button>
-          <Button
-            type="delete"
-            title="Hs_Delete"
-            style={{ padding: 10 }}
-            onPress={() => {
-              if (selectedReportIds.length > 0) {
-                toggleModal();
-              }
-              if (selectedGroupIdsToDelete.length > 0) {
-                toggleModal();
-              }
-            }}
-          ></Button>
-        </View>
-      )}
       <FilterModal
         isModalVisible={filterModalVisible && tab !== "Group"}
         toggleModal={() => setFilterModalVisible(!filterModalVisible)}
@@ -2158,14 +1710,6 @@ const HistoryScreen: React.FC = () => {
         toDate={toDate}
         setToDate={setToDate}
       ></FilterModal>
-      {/* { isUpgradeModalVisible && <UpgradeModal
-        visible={true}
-        onClose={() => {
-          setIsUpgradeModalVisible(false);
-          navigation.goBack();
-        }}
-        navigationTo={() => {setIsUpgradeModalVisible(false); navigation.navigate("Purchase")}}
-      ></UpgradeModal>} */}
     </View>
   );
 };
@@ -2173,71 +1717,8 @@ const HistoryScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    // justifyContent: "center",
-    // alignItems: "center",
     backgroundColor: "white",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
     flexDirection: "column",
-    // justifyContent: "space-between",
-  },
-  syncBanner: {
-    minHeight: 36,
-    borderRadius: 10,
-    backgroundColor: "#F0F8FC",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  syncBannerText: {
-    color: "#274273",
-    fontSize: 12,
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  text: {
-    fontSize: 24,
-  },
-  button: {
-    backgroundColor: "#007BFF",
-    padding: 12,
-    borderRadius: 8,
-  },
-  buttonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  modal: {
-    justifyContent: "flex-end",
-    margin: 0,
-  },
-  modalContent: {
-    backgroundColor: "white",
-    padding: 20,
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    alignItems: "center",
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    marginBottom: 15,
-  },
-  option: {
-    backgroundColor: "#f9fafc",
-    marginVertical: 5,
-    paddingVertical: 16,
-    paddingHorizontal: 12,
-    borderRadius: 999999,
-    width: "100%",
-    alignItems: "center",
-  },
-  optionText: {
-    fontSize: 16,
   },
 });
 
