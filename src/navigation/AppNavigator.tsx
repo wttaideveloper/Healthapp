@@ -130,6 +130,9 @@ const AppNavigator: React.FC = () => {
       ? "onboarding"
       : "app";
 
+  // Only used when the navigator mounts (React Navigation builds the router once per mount and
+  // rehydrates any later remount from the existing state), so it is the first screen of a cold
+  // start, never a way to move a running navigator.
   const initialRouteName: keyof RootStackParamList =
     phase === "language"
       ? "Language"
@@ -144,7 +147,13 @@ const AppNavigator: React.FC = () => {
       // under the previous direction keep their old geometry (forceRTL cannot
       // re-layout a running app), which is what leaves half-open drawers and
       // mirrored-margin artifacts behind after switching languages.
-      key={`${phase}-${direction}`}
+      //
+      // The key must NOT depend on the signed-in state (it used to contain `phase`, which flips
+      // when the first sign-in of an install/profile completes). That remounted the navigator in
+      // the same commit in which SignIn/SignUp/VerifyEmail dispatched `replace("InitialScreen")`,
+      // and the remounted navigator's stale initial state overwrote it: the person was signed in
+      // but stayed on the form. Signing in or out must leave the navigator mounted.
+      key={direction}
       initialRouteName={initialRouteName}
       // cardStyle bounds each card to the window on web/Electron so screen ScrollViews can scroll
       // (see WEB_BOUNDED_CARD_STYLE); it is undefined on native.
