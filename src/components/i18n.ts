@@ -327,9 +327,12 @@ const resources = {
       appUpdateNoLinkMessage: "Please update Health Age from the app store or website where you installed it.",
       appUpdateSectionTitle: "App version",
       appUpdateCheckButton: "Check for Updates",
+      appUpdateDownloadLatest: "Download Latest Version",
       appUpdateChecking: "Checking for updates…",
       appUpdateUpToDate: "You're up to date.",
+      appUpdateInfoUnavailable: "Update information isn't available right now.",
       appUpdateCheckFailed: "Unable to check for updates right now. Please try again later.",
+      appUpdateOpenFailedMessage: "The update page couldn't be opened. Check your connection and try again.",
       // Phase 4 additions (machine-written translation; needs native review)
       historyUnassignedNotice: "{{number}} report(s) saved by an earlier version of Health Age on this device cannot be linked to any account, so we cannot tell whose they are. They are kept safely and untouched, but they are not shown in History, groups or exports.",
       historyRecoveredNotLinkedNotice: "{{number}} report(s) from earlier versions of the desktop app were found on this computer but cannot be linked to your account. They are kept safely and are not shown.",

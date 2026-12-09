@@ -18,6 +18,7 @@ const HISTORY_RECOVERY_FETCH_CHANNEL = "healthage:history-recovery:fetch";
 const HISTORY_RECOVERY_MARK_IMPORTED_CHANNEL = "healthage:history-recovery:mark-imported";
 const APP_INFO_CHANNEL = "healthage:app-info:get";
 const BILLING_OPEN_CHANNEL = "healthage:billing:open";
+const UPDATE_LINK_OPEN_CHANNEL = "healthage:update-link:open";
 
 // Recovery arguments are reduced to plain strings / an integer before they cross the bridge; the
 // main process validates them again and decides eligibility itself.
@@ -78,6 +79,10 @@ contextBridge.exposeInMainWorld("healthAgeDesktop", {
   billing: {
     openCheckout: (url) => ipcRenderer.invoke(BILLING_OPEN_CHANNEL, { kind: "checkout", url: asString(url) }),
     openPortal: (url) => ipcRenderer.invoke(BILLING_OPEN_CHANNEL, { kind: "portal", url: asString(url) }),
+  },
+  // Opens one validated HTTPS update page in the system browser and returns an explicit result.
+  updateLink: {
+    open: (url) => ipcRenderer.invoke(UPDATE_LINK_OPEN_CHANNEL, { url: asString(url) }),
   },
   // History saved by earlier desktop versions (see electron/historyRecovery.cjs). `summary` and
   // `status` only ever return counts/progress; the records come back from `fetch`, and only after

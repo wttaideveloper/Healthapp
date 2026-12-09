@@ -68,6 +68,8 @@ const readDesktopAppInfo = async (bridge: DesktopAppBridge): Promise<InstalledAp
     if (!platform) return unknownChannel();
 
     const version = cleanValue(answer.info.version);
+    // The shell exposes process.arch for diagnostics, but update selection remains channel-wide:
+    // production download hosting has not confirmed distinct ARM64/x64 destinations.
     return {
       platform,
       version,

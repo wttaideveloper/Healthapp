@@ -36,6 +36,17 @@ function getAllowedExternalUrl(rawUrl) {
   return parsed.toString();
 }
 
+/** Update links are always HTTPS, while still applying the shared external URL validation. */
+function getAllowedUpdateDownloadUrl(rawUrl) {
+  const allowed = getAllowedExternalUrl(rawUrl);
+  if (!allowed) return null;
+  try {
+    return new URL(allowed).protocol === "https:" ? allowed : null;
+  } catch {
+    return null;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------
 // Stripe pages opened in the user's browser
 //
@@ -161,6 +172,7 @@ module.exports = {
   SECURITY_HEADERS,
   STRIPE_BILLING_HOSTS,
   getAllowedExternalUrl,
+  getAllowedUpdateDownloadUrl,
   getAllowedStripeBillingUrl,
   isAppOriginUrl,
   isPermissionAllowed,

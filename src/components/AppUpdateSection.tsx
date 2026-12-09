@@ -4,11 +4,11 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useTranslation } from "react-i18next";
 
 import { useUpdateCheck } from "../context/updateCheckContext";
-import { openAppUpdate } from "./utils/appUpdateActions";
+import { openAppUpdate, openLatestMacVersionDownloadPage } from "./utils/appUpdateActions";
 import { useDirection } from "./utils/rtl";
 import { getUpdateNoticeKey } from "./utils/updateCheckCore";
 
-type ManualCheckState = "idle" | "checking" | "up-to-date" | "failed";
+type ManualCheckState = "idle" | "checking" | "up-to-date" | "info-unavailable" | "failed";
 
 /**
  * "App version" section of the About screen: the installed version, "Check for Updates" (the same
@@ -21,6 +21,7 @@ const AppUpdateSection: React.FC = () => {
   const { result, checkNow, dismissUpdateNotice } = useUpdateCheck();
   const [manualState, setManualState] = React.useState<ManualCheckState>("idle");
   const [opening, setOpening] = React.useState(false);
+  const [openingDownloadPage, setOpeningDownloadPage] = React.useState(false);
 
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
@@ -41,7 +42,14 @@ const AppUpdateSection: React.FC = () => {
       setManualState("failed");
       return;
     }
-    setManualState(checked.updateAvailable ? "idle" : "up-to-date");
+    if (checked.status === "up-to-date") {
+      setManualState("up-to-date");
+    } else if (checked.status === "no-update-info") {
+      setManualState("info-unavailable");
+    } else {
+      // Updates are displayed from the shared result; unavailable is handled above.
+      setManualState("idle");
+    }
   };
 
   const onUpdateNow = async () => {
@@ -51,6 +59,16 @@ const AppUpdateSection: React.FC = () => {
       await openAppUpdate(result, t);
     } finally {
       if (mountedRef.current) setOpening(false);
+    }
+  };
+
+  const onDownloadLatest = async () => {
+    if (openingDownloadPage) return;
+    setOpeningDownloadPage(true);
+    try {
+      await openLatestMacVersionDownloadPage(t);
+    } finally {
+      if (mountedRef.current) setOpeningDownloadPage(false);
     }
   };
 
@@ -123,6 +141,11 @@ const AppUpdateSection: React.FC = () => {
           {t("appUpdateCheckFailed")}
         </Text>
       ) : null}
+      {manualState === "info-unavailable" ? (
+        <Text style={[styles.status, styles.statusMuted]} accessibilityLiveRegion="polite">
+          {t("appUpdateInfoUnavailable")}
+        </Text>
+      ) : null}
 
       <TouchableOpacity
         onPress={onCheck}
@@ -140,6 +163,20 @@ const AppUpdateSection: React.FC = () => {
         ) : (
           <Text style={styles.checkBtnText}>{t("appUpdateCheckButton")}</Text>
         )}
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        onPress={onDownloadLatest}
+        disabled={openingDownloadPage}
+        activeOpacity={0.75}
+        accessibilityRole="link"
+        accessibilityState={{ busy: openingDownloadPage, disabled: openingDownloadPage }}
+        style={[styles.downloadLatestButton, openingDownloadPage && styles.checkBtnBusy]}
+      >
+        {openingDownloadPage ? (
+          <ActivityIndicator size="small" color="#2D579D" />
+        ) : null}
+        <Text style={styles.downloadLatestButtonText}>{t("appUpdateDownloadLatest")}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -257,6 +294,24 @@ const styles = StyleSheet.create({
   checkBtnText: {
     fontSize: 14,
     fontWeight: "600",
+    color: "#2D579D",
+  },
+  downloadLatestButton: {
+    marginTop: 8,
+    minHeight: 42,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#D7ECF5",
+    backgroundColor: "#F4FAFD",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    columnGap: 8,
+  },
+  downloadLatestButtonText: {
+    fontSize: 14,
+    fontWeight: "700",
     color: "#2D579D",
   },
 });

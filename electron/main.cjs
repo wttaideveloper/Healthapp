@@ -7,6 +7,7 @@ const historyRecovery = require("./historyRecovery.cjs");
 const { registerHistoryRecoveryIpc } = historyRecovery;
 const { registerAppInfoIpc } = require("./appInfo.cjs");
 const { registerBillingIpc } = require("./billing.cjs");
+const { registerUpdateLinkIpc } = require("./updateLink.cjs");
 const { resolveDistFile, isAppRoute } = require("./staticPaths.cjs");
 const {
   SECURITY_HEADERS,
@@ -458,6 +459,11 @@ if (!hasSingleInstanceLock) {
     });
     // Opens Stripe Checkout / the billing portal in the user's browser (Stripe URLs only).
     registerBillingIpc({
+      getMainWindow: () => activeWindow,
+      getAppOrigin: () => appOrigin
+    });
+    // Opens a validated HTTPS update page and returns an explicit success or failure result.
+    registerUpdateLinkIpc({
       getMainWindow: () => activeWindow,
       getAppOrigin: () => appOrigin
     });
