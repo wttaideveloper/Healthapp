@@ -40,6 +40,8 @@ const REPORTS_KEY = "web_reports";
 const GROUPS_KEY = "web_groups";
 const REPORT_GROUPS_KEY = "web_report_groups";
 const SETTINGS_KEY = "web_settings";
+const SETTINGS_VERSION_KEY = "web_settings_version";
+const SETTINGS_VERSION = "2";
 
 /** The kind of a failure without its message: a parse error quotes the text it failed on, which is saved data. */
 const errorKind = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
@@ -1184,26 +1186,111 @@ export const importRecoveredHistory = (
 export const saveSettings = async (
   image?: string | null,
   phoneNumber?: string | null,
-  address?: string | null
+  address?: string | null,
+  city?: string | null,
+  state?: string | null,
+  zipCode?: string | null,
+  email?: string | null
 ) => {
-  const payload = { image: image ?? null, phoneNumber: phoneNumber ?? null, address: address ?? null };
+  const current = (await getSettings()) ?? {};
+  const payload = {
+    image: image === undefined ? current.image ?? null : image,
+    phoneNumber: phoneNumber === undefined ? current.phoneNumber ?? null : phoneNumber,
+    address: address === undefined ? current.address ?? null : address,
+    city: city === undefined ? current.city ?? null : city,
+    state: state === undefined ? current.state ?? null : state,
+    zipCode: zipCode === undefined ? current.zipCode ?? null : zipCode,
+    email: email === undefined ? current.email ?? null : email,
+  };
   await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   return payload;
 };
 
+type StoredSettings = {
+  image?: string | null;
+  phoneNumber?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zipCode?: string | null;
+  email?: string | null;
+};
+
+/** A logo the web screen keeps in storage: a data URL (or a blob: URL from older saves). Never typed by a person. */
+const INLINE_LOGO_RE = /^(data:image\/|blob:)/i;
+/** Only digits and phone punctuation, with at least one digit. */
+const PHONE_LIKE_RE = /^[+\d().\s-]*\d[+\d().\s-]*$/;
+
+/**
+ * For a short while ReportSettings.web.tsx called saveSettings(phone, address, logo, ...), the NATIVE argument
+ * order, against this file's (image, phone, address, ...). Settings saved then hold the logo in `address`
+ * (a multi-megabyte data URL that was loaded into the address text box and froze the page), the phone number in
+ * `image` and the address in `phoneNumber`. This recognises that layout by its two tell-tale signs (a logo in
+ * `address`, or a bare phone number in `image`; correctly saved settings have neither) and reads it the right
+ * way round. Nothing is written: the stored bytes stay as they are until the person saves again.
+ */
+const repairMisorderedSettings = (stored: StoredSettings): StoredSettings => {
+  const address = typeof stored.address === "string" ? stored.address : "";
+  const image = typeof stored.image === "string" ? stored.image.trim() : "";
+  const logoInAddress = INLINE_LOGO_RE.test(address);
+  const phoneInImage = image !== "" && image.length <= 40 && PHONE_LIKE_RE.test(image);
+  if (!logoInAddress && !phoneInImage) return stored;
+  return {
+    ...stored,
+    image: logoInAddress ? address : null,
+    phoneNumber: stored.image ?? null,
+    address: stored.phoneNumber ?? null,
+  };
+};
+
 export const getSettings = async () => {
   const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as { image?: string | null; phoneNumber?: string | null; address?: string | null };
-  } catch {
+  if (!raw) {
+    await AsyncStorage.setItem(SETTINGS_VERSION_KEY, SETTINGS_VERSION);
     return null;
+  }
+  try {
+    const stored = JSON.parse(raw) as StoredSettings;
+    const version = await AsyncStorage.getItem(SETTINGS_VERSION_KEY);
+    if (version !== SETTINGS_VERSION) {
+      let migrated = stored;
+      const legacyLogo = typeof stored.phoneNumber === "string" && /^(data:image\/|blob:|https?:\/\/)/i.test(stored.phoneNumber);
+      if (legacyLogo) {
+        // Earlier web saves passed logo/phone/address to the shared service in the wrong order.
+        migrated = {
+          ...stored,
+          image: stored.phoneNumber,
+          phoneNumber: stored.address ?? null,
+          address: stored.image ?? null,
+        };
+      } else {
+        const legacyAddress = typeof stored.image === "string" ? stored.image : "";
+        const legacyPhone = typeof stored.address === "string" ? stored.address : "";
+        const imageLooksLikeAddress = legacyAddress.length > 0 && !/^(data:image\/|blob:|https?:\/\/)/i.test(legacyAddress);
+        const phoneLooksLikePhone = (legacyPhone.match(/\d/g) ?? []).length >= 5 && /^[+\d().\s-]+$/.test(legacyPhone);
+        if (stored.phoneNumber == null && (!legacyAddress || imageLooksLikeAddress) && (!legacyPhone || phoneLooksLikePhone)) {
+          migrated = {
+            ...stored,
+            image: null,
+            phoneNumber: legacyPhone || null,
+            address: legacyAddress,
+          };
+        }
+      }
+      await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(migrated));
+      await AsyncStorage.setItem(SETTINGS_VERSION_KEY, SETTINGS_VERSION);
+      return repairMisorderedSettings(migrated);
+    }
+    return repairMisorderedSettings(stored);
+  } catch (error) {
+    console.error("Error parsing report settings:", error);
+    throw error;
   }
 };
 
-export const updateImage = async (image: string) => saveSettings(image, null, null);
-export const updatePhoneNumber = async (phoneNumber: string) => saveSettings(null, phoneNumber, null);
-export const updateAddress = async (address: string) => saveSettings(null, null, address);
+export const updateImage = async (image: string) => saveSettings(image, undefined, undefined);
+export const updatePhoneNumber = async (phoneNumber: string) => saveSettings(undefined, phoneNumber, undefined);
+export const updateAddress = async (address: string) => saveSettings(undefined, undefined, address);
 
 export const exportGroupReportsToCSV = async (
   groupId: string,

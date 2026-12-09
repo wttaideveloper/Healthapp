@@ -850,24 +850,30 @@ export const deleteGroups = async (groupIds: string[]): Promise<void> => {
 export const saveSettings = async (
   phoneNumber: string,
   address: string,
-  image?: string
+  image?: string | null,
+  city?: string | null,
+  state?: string | null,
+  zipCode?: string | null,
+  email?: string | null
 ) => {
   if (isWeb) {
     // Web implementation supports partial updates; preserve existing fields.
-    return webImpl().saveSettings(image ?? null, phoneNumber ?? null, address ?? null);
+    return webImpl().saveSettings(image, phoneNumber, address, city, state, zipCode, email);
   }
-  const db = getDatabase();
   try {
+    // Opens the database if nothing has yet: getDatabase() throws until some earlier call did, and
+    // nothing opens it at startup, so a first visit to Report Settings failed.
+    const db = await waitForDatabase();
     await db.runAsync(
-      `UPDATE settings 
-       SET image = ?, phone_number = ?, address = ?
+      `UPDATE settings
+       SET image = ?, phone_number = ?, address = ?, city = ?, state = ?, zip_code = ?, email = ?
        WHERE id = 1`,
-      [image || null, phoneNumber, address]
+      [image || null, phoneNumber, address, city ?? null, state ?? null, zipCode ?? null, email ?? null]
     );
     return true;
   } catch (error) {
     console.error("Error saving settings:", error);
-    return false;
+    throw error;
   }
 };
 
@@ -876,16 +882,16 @@ export const getSettings = async () => {
   if (isWeb) {
     return webImpl().getSettings();
   }
-  const db = getDatabase();
   try {
-
+    // See saveSettings: open the database if needed instead of throwing "not initialized".
+    const db = await waitForDatabase();
     return await db.getFirstAsync(
-      `SELECT image, phone_number as phoneNumber, address 
+      `SELECT image, phone_number as phoneNumber, address, city, state, zip_code as zipCode, email
        FROM settings WHERE id = 1`
     );
   } catch (error) {
     console.error("Error getting settings:", error);
-    return null;
+    throw error;
   }
 };
 

@@ -7,7 +7,7 @@ import Button from "../components/Button";
 import Font from "../components/CustomisedFont";
 import { icons } from "../components/images";
 import { getSettings } from "../components/utils/reportService";
-import { brandTemplatePdf, stripDataUrlPrefix } from "../components/utils/pdfBranding";
+import { brandTemplatePdf, stripDataUrlPrefix, type BrandingInput } from "../components/utils/pdfBranding";
 import { renderContactLineWithCanvas } from "../components/utils/contactLineCanvas";
 import { notify } from "../components/utils/notify";
 import { downloadPdfBytes } from "../components/utils/webPdfDownload";
@@ -246,6 +246,10 @@ type BrandingSettings = {
   image?: string | null;
   phoneNumber?: string | null;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zipCode?: string | null;
+  email?: string | null;
 };
 
 /** data: URLs are used directly; blob:/http URLs are fetched and re-encoded as base64. */
@@ -275,10 +279,14 @@ type PreparedPdf = {
 /**
  * Loads the bundled template PDF and applies the user's branding. Saving is done by the caller
  * (downloadPdfBytes), after this has succeeded, so nothing is reported as downloaded early.
+ *
+ * This is a module-level function, so it has no `t` of its own: the caller translates the contact labels
+ * (it has the screen's `t`) and passes them in. Reading `t` here threw "t is not defined" on every download.
  */
 const prepareAssetPdf = async (
   moduleId: number,
-  settings: BrandingSettings | null
+  settings: BrandingSettings | null,
+  contactLabels: NonNullable<BrandingInput["contactLabels"]>
 ): Promise<PreparedPdf> => {
   const asset = Asset.fromModule(moduleId);
   await asset.downloadAsync();
@@ -288,8 +296,18 @@ const prepareAssetPdf = async (
   }
   const ab = await res.arrayBuffer();
 
+  // Any of the logo or the six contact fields counts: settings holding only a city, state, ZIP or email used to be
+  // ignored, so the template was downloaded unbranded.
   const hasBranding = Boolean(
-    settings?.image || settings?.phoneNumber?.trim() || settings?.address?.trim()
+    settings?.image ||
+      [
+        settings?.phoneNumber,
+        settings?.address,
+        settings?.city,
+        settings?.state,
+        settings?.zipCode,
+        settings?.email,
+      ].some((value) => typeof value === "string" && value.trim())
   );
   if (!hasBranding) {
     return { bytes: ab, warnings: [] };
@@ -306,7 +324,12 @@ const prepareAssetPdf = async (
     {
       logo,
       address: settings?.address,
+      city: settings?.city,
+      state: settings?.state,
+      zipCode: settings?.zipCode,
+      email: settings?.email,
       phoneNumber: settings?.phoneNumber,
+      contactLabels,
     },
     // Contact text in scripts Helvetica lacks (Turkish ş/ğ, Arabic, Hebrew, Telugu, ...) is drawn
     // by the browser's text engine instead of having characters dropped.
@@ -350,7 +373,16 @@ const PrintScreenWeb: React.FC<PrintScreenProps> = ({ navigation, route }) => {
       // is never mislabelled.
       const fileName = `${docType.toLowerCase()}_${paperSize.toLowerCase()}_${templateLanguage}.pdf`;
       const settings = (await getSettings()) as BrandingSettings | null;
-      const { bytes, warnings } = await prepareAssetPdf(template, settings);
+      // Translated here, where `t` exists, and handed to prepareAssetPdf (a module-level function).
+      const contactLabels = {
+        address: t("Is_Address"),
+        city: t("city", { defaultValue: "City" }),
+        state: t("state", { defaultValue: "State" }),
+        zipCode: t("Is_Zip"),
+        email: t("Is_Email"),
+        phoneNumber: t("Is_Phone"),
+      };
+      const { bytes, warnings } = await prepareAssetPdf(template, settings, contactLabels);
 
       const outcome = await downloadPdfBytes(bytes, fileName, buildSavedFileLabels(t));
 

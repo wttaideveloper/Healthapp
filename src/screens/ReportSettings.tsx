@@ -1,4 +1,5 @@
 import {
+  ActivityIndicator,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -16,9 +17,6 @@ import React, { useCallback } from "react";
 import Button from "../components/Button";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system";
-import * as Sharing from "expo-sharing";
-import { PDFDocument, rgb } from "pdf-lib";
-import { Asset } from "expo-asset";
 import { icons } from "../components/images";
 import Font from "../components/CustomisedFont";
 import { DrawerParamList } from "../navigation/DrawerNavigator";
@@ -27,7 +25,6 @@ import CustomInput from "../components/CustomInput";
 import {
   getSettings,
   saveSettings,
-  updateImage,
 } from "../components/utils/reportService";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
@@ -36,6 +33,11 @@ import {
   useDiscardDraftWhenRouteRemoved,
   useRouteDraft,
 } from "../components/utils/screenDraft";
+import { withTimeout } from "../components/utils/withTimeout";
+
+/** A settings read that takes longer than this is reported as a failure (with Retry), not waited on forever. */
+const SETTINGS_LOAD_TIMEOUT_MS = 10_000;
+
 type ReportScreenProps = DrawerScreenProps<DrawerParamList, "ReportSettings">;
 const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
@@ -60,14 +62,25 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     "addrDetails",
     "",
   );
+  const [cityDetails, setCityDetailsDraft] = useRouteDraft(draftKey, "cityDetails", "");
+  const [stateDetails, setStateDetailsDraft] = useRouteDraft(draftKey, "stateDetails", "");
+  const [zipDetails, setZipDetailsDraft] = useRouteDraft(draftKey, "zipDetails", "");
+  const [emailDetails, setEmailDetailsDraft] = useRouteDraft(draftKey, "emailDetails", "");
   const [dirty, setDirty] = useRouteDraft(draftKey, "dirty", false);
+  const [isLoading, setIsLoading] = React.useState(!dirty);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [logoPreviewFailed, setLogoPreviewFailed] = React.useState(false);
   const dirtyRef = React.useRef(dirty);
   dirtyRef.current = dirty;
   const savingRef = React.useRef(false);
 
+  React.useEffect(() => setLogoPreviewFailed(false), [logoUri]);
+
   // User edits mark the form as having unsaved changes; loading saved settings does not.
   const setLogoUri = (value: string | null) => {
     setLogoUriDraft(value);
+    setLogoPreviewFailed(false);
     setDirty(true);
   };
   const setContactDetails = (value: string) => {
@@ -78,120 +91,73 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
     setAddrDetailsDraft(value);
     setDirty(true);
   };
-
-  // Pick an image from gallery
-  const pickImage = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: "images", // ✅ Correct way
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 1,
-    });
-
-    if (!result.canceled) {
-      setLogoUri(result.assets[0].uri);
-    }
+  const setCityDetails = (value: string) => {
+    setCityDetailsDraft(value);
+    setDirty(true);
+  };
+  const setStateDetails = (value: string) => {
+    setStateDetailsDraft(value);
+    setDirty(true);
+  };
+  const setZipDetails = (value: string) => {
+    setZipDetailsDraft(value);
+    setDirty(true);
+  };
+  const setEmailDetails = (value: string) => {
+    setEmailDetailsDraft(value);
+    setDirty(true);
   };
 
-  // const copyFileToAppStorage = async () => {
-  //   const asset = Asset.fromModule(
-  //     require("../../assets/files/blankReport.pdf")
-  //   ); // Adjust path if needed
-  //   await asset.downloadAsync();
-
-  //   const destPath = FileSystem.documentDirectory + "blankReport.pdf";
-  //   await FileSystem.copyAsync({
-  //     from: asset.localUri!,
-  //     to: destPath,
-  //   });
-
-  //   console.log("PDF copied successfully to:", destPath);
-  // };
-
-  // React.useEffect(() => {
-  //   const initializePdf = async () => {
-  //     await copyFileToAppStorage();
-  //   };
-  //   initializePdf();
-  // }, []);
-
-  // // Function to edit and save PDF
-  // const generatePdf = async () => {
-  //   try {
-  //     // Load existing PDF
-  //     const pdfPath = FileSystem.documentDirectory + "blankReport.pdf";
-  //     const pdfBytes = await FileSystem.readAsStringAsync(pdfPath, {
-  //       encoding: FileSystem.EncodingType.Base64,
-  //     });
-
-  //     const pdfDoc = await PDFDocument.load(pdfBytes);
-  //     const pages = pdfDoc.getPages();
-  //     const firstPage = pages[0];
-
-  //     // Add logo if selected
-  //     if (logoUri) {
-  //       try {
-  //         const imgBytes = await FileSystem.readAsStringAsync(logoUri, {
-  //           encoding: FileSystem.EncodingType.Base64,
-  //         });
-
-  //         // Try both PNG and JPG embedding
-  //         let image;
-  //         try {
-  //           image = await pdfDoc.embedPng(imgBytes);
-  //         } catch (e) {
-  //           image = await pdfDoc.embedJpg(imgBytes);
-  //         }
-
-  //         const { width, height } = firstPage.getSize();
-  //         firstPage.drawImage(image, {
-  //           x: 20,
-  //           y: height - 60,
-  //           width: 50,
-  //           height: 50,
-  //         });
-  //       } catch (imageError) {
-  //         console.error("Error embedding image:", imageError);
-  //       }
-  //     }
-
-  //     // Add contact details
-  //     firstPage.drawText(contactDetails, {
-  //       x: 20,
-  //       y: 20,
-  //       size: 12,
-  //       color: rgb(0, 0, 0),
-  //     });
-
-  //     // Save new PDF - No Buffer needed!
-  //     const modifiedPdfBytes = await pdfDoc.save();
-  //     const newPdfPath = FileSystem.documentDirectory + "modified.pdf";
-
-  //     // Directly use the Uint8Array from pdfDoc.save()
-  //     const binaryString = Array.from(modifiedPdfBytes)
-  //       .map((byte) => String.fromCharCode(byte))
-  //       .join("");
-  //     const base64Pdf = btoa(binaryString);
-
-  //     await FileSystem.writeAsStringAsync(newPdfPath, base64Pdf, {
-  //       encoding: FileSystem.EncodingType.Base64,
-  //     });
-
-  //     // Share the PDF
-  //     if (await Sharing.isAvailableAsync()) {
-  //       await Sharing.shareAsync(newPdfPath);
-  //     }
-  //   } catch (error) {
-  //     console.error("Error generating PDF:", error);
-  //   }
-  // };
+  // Keep the selected logo in app storage so the OS cannot clear the picker cache.
+  const pickImage = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: "images",
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 1,
+      });
+      if (!result.canceled) {
+        const asset = result.assets[0];
+        const fileName = asset.fileName ?? asset.uri;
+        const mimeType = asset.mimeType?.toLowerCase();
+        const extension = mimeType === "image/png" || /\.png$/i.test(fileName)
+          ? "png"
+          : mimeType === "image/jpeg" || mimeType === "image/jpg" || /\.jpe?g$/i.test(fileName)
+            ? "jpg"
+            : null;
+        if (!extension) {
+          notify(t("errorTitle"), t("brandingLogoInvalid"));
+          return;
+        }
+        if (!FileSystem.documentDirectory) throw new Error("App storage is unavailable.");
+        const destination = `${FileSystem.documentDirectory}report-logo-${Date.now()}.${extension}`;
+        await FileSystem.copyAsync({ from: asset.uri, to: destination });
+        setLogoUri(destination);
+      }
+    } catch (error) {
+      console.error("Could not select report logo:", error);
+      notify(t("errorTitle"), t("brandingLogoInvalid"));
+    }
+  };
 
   const saveReportSettings = async () => {
     // The ref blocks a second tap while the save is still running.
     if (savingRef.current) return;
+    if (loadFailed) return;
     savingRef.current = true;
+    setIsSaving(true);
     try {
-      await saveSettings(contactDetails, addrDetails, logoUri as any); // unchanged: null clears the logo
+      // saveSettings throws when the save fails (it never returns false), so reaching the next line means it worked.
+      await saveSettings(
+        contactDetails.trim(),
+        addrDetails.trim(),
+        logoUri,
+        cityDetails.trim(),
+        stateDetails.trim(),
+        zipDetails.trim(),
+        emailDetails.trim()
+      );
       setDirty(false);
       notify(t("reportSettingsSaved"));
       await fetchReportSettings();
@@ -201,22 +167,41 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       notify(t("errorTitle"), t("reportSettingsSaveFailed"));
     } finally {
       savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
   const fetchReportSettings = async () => {
+    setIsLoading(true);
+    setLoadFailed(false);
     try {
       // No settings row yet reads as null: show empty fields instead of failing.
-      const currentSettings = (await getSettings()) as {
+      const currentSettings = (await withTimeout(
+        getSettings(),
+        SETTINGS_LOAD_TIMEOUT_MS,
+        "Timed out loading report settings."
+      )) as {
         phoneNumber?: string | null;
         address?: string | null;
         image?: string | null;
+        city?: string | null;
+        state?: string | null;
+        zipCode?: string | null;
+        email?: string | null;
       } | null;
       setContactDetailsDraft(currentSettings?.phoneNumber ?? "");
       setAddrDetailsDraft(currentSettings?.address ?? "");
+      setCityDetailsDraft(currentSettings?.city ?? "");
+      setStateDetailsDraft(currentSettings?.state ?? "");
+      setZipDetailsDraft(currentSettings?.zipCode ?? "");
+      setEmailDetailsDraft(currentSettings?.email ?? "");
       setLogoUriDraft(currentSettings?.image || null);
     } catch (error) {
       console.warn("Could not load report settings:", error);
+      setLoadFailed(true);
+      notify(t("errorTitle"), t("reportSettingsLoadFailed", { defaultValue: "Report settings could not be loaded. Please try again." }));
+    } finally {
+      setIsLoading(false);
     }
   };
   useFocusEffect(
@@ -224,16 +209,12 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       // Unsaved edits win over what is stored: reload only when there are none.
       if (!dirtyRef.current) {
         fetchReportSettings();
+      } else {
+        setIsLoading(false);
       }
     }, []),
   );
 
-  const UpdateTheImage = async () => {
-    if (logoUri) {
-      await updateImage(logoUri);
-    }
-    // await fetchReportSettings();
-  };
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -242,6 +223,14 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
       <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
         <ScrollView>
           <View style={styles.container}>
+            {isLoading ? <ActivityIndicator color="#0C9FD5" /> : null}
+            {loadFailed ? (
+              <TouchableOpacity onPress={fetchReportSettings} style={{ paddingVertical: 12 }}>
+                <Text style={{ color: "#B42318", fontSize: 14 }}>
+                  {t("reportSettingsLoadFailed", { defaultValue: "Report settings could not be loaded. Please try again." })} · {t("retry", { defaultValue: "Retry" })}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             <View
               style={{
                 marginVertical: 20,
@@ -315,6 +304,16 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                       gap: 10,
                     }}
                   >
+                    <View style={{ alignItems: "center", paddingVertical: 8 }}>
+                      <Image
+                        source={icons.splashScreen}
+                        resizeMode="contain"
+                        style={{ width: 150, height: 70 }}
+                      />
+                      <Text style={{ color: "#596579", fontSize: 13 }}>
+                        {t("defaultBranding", { defaultValue: "Default Health Expo branding" })}
+                      </Text>
+                    </View>
                     <Font
                       style={{ fontSize: 16, fontWeight: 400 }}
                       text={"uploadLogo"}
@@ -372,9 +371,14 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                       }}
                     >
                       <Image
-                        source={{ uri: logoUri }}
-                        style={{ width: 100, height: 100, marginTop: 10 }}
+                        source={logoPreviewFailed ? icons.splashScreen : { uri: logoUri }}
+                        resizeMode="contain"
+                        style={{ width: 140, height: 100, marginTop: 10 }}
+                        onError={() => setLogoPreviewFailed(true)}
                       />
+                      {logoPreviewFailed ? (
+                        <Text style={{ color: "#B42318", fontSize: 12 }}>{t("brandingLogoInvalid")}</Text>
+                      ) : null}
                     </View>
                   </View>
                   <View
@@ -386,10 +390,7 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                   >
                     <Button
                       title="removeLogo"
-                      onPress={() => {
-                        UpdateTheImage();
-                        setLogoUri("");
-                      }}
+                      onPress={() => setLogoUri(null)}
                       style={{ padding: 5 }}
                     ></Button>
                   </View>
@@ -409,6 +410,39 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
                 value={addrDetails}
                 onChangeText={(val) => setAddrDetails(val)}
               ></CustomInput>
+              <View style={{ width: "100%", gap: 10 }}>
+                <Text style={{ fontSize: 16, color: "#262F40" }}>{t("city", { defaultValue: "City" })}</Text>
+                <TextInput
+                  value={cityDetails}
+                  onChangeText={setCityDetails}
+                  placeholder={t("city", { defaultValue: "City" })}
+                  placeholderTextColor="#b2b2b2"
+                  style={styles.contactInput}
+                />
+              </View>
+              <View style={{ width: "100%", gap: 10 }}>
+                <Text style={{ fontSize: 16, color: "#262F40" }}>{t("state", { defaultValue: "State" })}</Text>
+                <TextInput
+                  value={stateDetails}
+                  onChangeText={setStateDetails}
+                  placeholder={t("state", { defaultValue: "State" })}
+                  placeholderTextColor="#b2b2b2"
+                  style={styles.contactInput}
+                />
+              </View>
+              <CustomInput
+                title="Is_Zip"
+                placeHolder={t("Is_Zip")}
+                value={zipDetails}
+                onChangeText={setZipDetails}
+              ></CustomInput>
+              <CustomInput
+                title="Is_Email"
+                type="email-address"
+                placeHolder={t("Is_Email")}
+                value={emailDetails}
+                onChangeText={setEmailDetails}
+              ></CustomInput>
               <CustomInput
                 title="Is_Phone"
                 type="phone-pad"
@@ -421,6 +455,7 @@ const ReportSettings: React.FC<ReportScreenProps> = ({ navigation, route }) => {
               title="Hs_save"
               style={{ padding: 10, marginTop: 40 }}
               onPress={saveReportSettings}
+              disabled={loadFailed || isLoading || isSaving}
             />
           </View>
         </ScrollView>
@@ -448,5 +483,12 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 760,
     alignSelf: "center",
+  },
+  contactInput: {
+    borderWidth: 1,
+    borderColor: "#dfe9f0",
+    borderRadius: 99999,
+    padding: 10,
+    color: "#262F40",
   },
 });

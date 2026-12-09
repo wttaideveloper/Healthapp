@@ -312,11 +312,22 @@ export const initDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       image TEXT,
       phone_number TEXT,
-      address TEXT
+      address TEXT,
+      city TEXT,
+      state TEXT,
+      zip_code TEXT,
+      email TEXT
     );
     -- Settings is a singleton record used by report branding/contact screens.
     INSERT OR IGNORE INTO settings (id) VALUES (1);
     `);
+
+      await ensureColumns(opened, "settings", [
+        { name: "city", definition: "city TEXT" },
+        { name: "state", definition: "state TEXT" },
+        { name: "zip_code", definition: "zip_code TEXT" },
+        { name: "email", definition: "email TEXT" },
+      ]);
 
       await ensureReportSyncSchema(opened);
 

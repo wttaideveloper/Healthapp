@@ -13,7 +13,19 @@ export type BrandingInput = {
   /** PNG or JPG, as base64 or raw bytes. Omit/null to skip the logo. */
   logo?: PdfSource | null;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zipCode?: string | null;
+  email?: string | null;
   phoneNumber?: string | null;
+  contactLabels?: {
+    address: string;
+    city: string;
+    state: string;
+    zipCode: string;
+    email: string;
+    phoneNumber: string;
+  };
 };
 
 export type BrandingResult = {
@@ -105,8 +117,8 @@ export const stripDataUrlPrefix = (value: string): string => {
 // Geometry of the contact line on the first page (same as the original drawText call).
 const CONTACT_X = 70;
 const CONTACT_WIDTH = 430;
-const CONTACT_FONT_SIZE = 10;
-const CONTACT_LINE_HEIGHT = 12;
+const CONTACT_FONT_SIZE = 7.5;
+const CONTACT_LINE_HEIGHT = 9;
 const CONTACT_MAX_LINES = 2;
 
 /** Draws the contact line through the platform renderer. Returns false if it could not. */
@@ -165,23 +177,59 @@ export const brandTemplatePdf = async (
       } else {
         throw new Error("Unsupported logo format (PNG or JPG required).");
       }
-      firstPage.drawImage(image, { x: 5, y: 0, width: 30, height: 30 });
+      const fitted = image.scaleToFit(30, 30);
+      firstPage.drawImage(image, { x: 5, y: 0, width: fitted.width, height: fitted.height });
     } catch (error) {
       console.warn("Failed to embed logo:", error);
       logoFailed = true;
     }
   }
 
-  const rawLine = [branding.address, branding.phoneNumber]
-    .map((value) => value?.trim())
-    .filter(Boolean)
-    .join("  |  ");
+  const safeContactValue = (value: string | null | undefined): string => {
+    const text = value?.trim() ?? "";
+    // A legacy web settings bug stored the logo's data URI in a contact field. Never print
+    // image payloads as text, even when reading settings created by an older app version.
+    if (/^(?:data:image\/|blob:)/i.test(text)) return "";
+    // The address box is multi-line. A line break inside a value would add footer lines (the footer holds two), so it
+    // becomes ", "; any other whitespace (tabs, runs of spaces) becomes a single space.
+    return text.replace(/\s*[\r\n]+\s*/g, ", ").replace(/\s+/g, " ").slice(0, 140);
+  };
+  const labels = branding.contactLabels ?? {
+    address: "Address",
+    city: "City",
+    state: "State",
+    zipCode: "ZIP",
+    email: "Email",
+    phoneNumber: "Phone",
+  };
+  const contactField = (label: string, value: string | null | undefined): string => {
+    const safeValue = safeContactValue(value);
+    return safeValue ? `${label}: ${safeValue}` : "";
+  };
+  const contactLine1 = [
+    contactField(labels.address, branding.address),
+    contactField(labels.city, branding.city),
+    contactField(labels.state, branding.state),
+    contactField(labels.zipCode, branding.zipCode),
+  ].filter(Boolean).join("  |  ");
+  const contactLine2 = [
+    contactField(labels.email, branding.email),
+    contactField(labels.phoneNumber, branding.phoneNumber),
+  ].filter(Boolean).join("  |  ");
+  const rawLine = [contactLine1, contactLine2].filter(Boolean).join("\n");
 
   let contactCharsDropped = false;
   if (rawLine) {
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     let line = "";
     for (const ch of rawLine) {
+      // The break between the two contact lines is layout, not a character to encode. WinAnsi cannot encode "\n", so
+      // it used to be reported as unsupported text (setting contactCharsDropped for every two-line contact block)
+      // and was stripped, running the two lines together. drawText itself breaks lines on "\n".
+      if (ch === "\n") {
+        line += ch;
+        continue;
+      }
       try {
         font.widthOfTextAtSize(ch, 10);
         line += ch;
@@ -208,11 +256,11 @@ export const brandTemplatePdf = async (
       firstPage.drawText(line, {
         x: 70,
         y: 15,
-        size: 10,
+        size: CONTACT_FONT_SIZE,
         font,
         color: rgb(0, 0, 0),
-        maxWidth: 430,
-        lineHeight: 12,
+        maxWidth: CONTACT_WIDTH,
+        lineHeight: CONTACT_LINE_HEIGHT,
       });
     }
   }

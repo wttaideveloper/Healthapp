@@ -39,6 +39,8 @@ export const renderContactLineNative: ContactLineRenderer = async (text, options
     font: ${options.fontSizePt}px/${options.lineHeightPt}px Helvetica, Arial, sans-serif;
     color: #000000;
     overflow: hidden;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
 </style>
 </head>

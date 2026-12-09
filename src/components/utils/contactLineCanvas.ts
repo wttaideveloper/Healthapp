@@ -20,21 +20,25 @@ const wrapText = (
   maxWidthPx: number,
   maxLines: number
 ): string[] => {
-  const hasSpaces = /\s/.test(text);
-  const units = hasSpaces ? text.split(/(\s+)/).filter((part) => part.length > 0) : Array.from(text);
+  const paragraphs = text.split(/\r?\n/);
   const lines: string[] = [];
-  let current = "";
-
-  for (const unit of units) {
-    const candidate = current + unit;
-    if (current && ctx.measureText(candidate.trimEnd()).width > maxWidthPx) {
-      lines.push(current.trimEnd());
-      current = unit.trimStart();
-    } else {
-      current = candidate;
+  for (const paragraph of paragraphs) {
+    const units = /\s/.test(paragraph)
+      ? paragraph.split(/(\s+)/).filter((part) => part.length > 0)
+      : Array.from(paragraph);
+    let current = "";
+    for (const unit of units) {
+      const candidate = current + unit;
+      if (current && ctx.measureText(candidate.trimEnd()).width > maxWidthPx) {
+        lines.push(current.trimEnd());
+        current = unit.trimStart();
+      } else {
+        current = candidate;
+      }
     }
+    if (current.trim()) lines.push(current.trimEnd());
+    if (lines.length >= maxLines) break;
   }
-  if (current.trim()) lines.push(current.trimEnd());
 
   if (lines.length <= maxLines) return lines;
 

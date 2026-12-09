@@ -61,6 +61,10 @@ type SettingsRecord = {
   image?: string | null;
   phoneNumber?: string | null;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zipCode?: string | null;
+  email?: string | null;
 };
 
 const SUPPORTED_LANGUAGES: LanguageCode[] = [
@@ -263,13 +267,23 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
     imageUri: string;
     phoneNumber: string;
     address: string;
+    city: string;
+    state: string;
+    zipCode: string;
+    email: string;
   }>({
     imageUri: "",
     phoneNumber: "",
     address: "",
+    city: "",
+    state: "",
+    zipCode: "",
+    email: "",
   });
   const { t } = useTranslation();
   const [downloadModal, setDownloadModal] = React.useState(false);
+  const [settingsLoadFailed, setSettingsLoadFailed] = React.useState(false);
+  const [settingsReady, setSettingsReady] = React.useState(false);
   const insets = useSafeAreaInsets();
 
   const docType: DocType = route.params?.screen === "Report" ? "Report" : "Questionnaire";
@@ -286,12 +300,25 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   const previewAspectRatio = previewAspectRatioFromAsset(previewAsset);
 
   const fetchReportSettings = async () => {
-    const currentSettings = (await getSettings()) as SettingsRecord | null;
-    setCustomReport({
-      imageUri: currentSettings?.image ?? "",
-      phoneNumber: currentSettings?.phoneNumber ?? "",
-      address: currentSettings?.address ?? "",
-    });
+    try {
+      const currentSettings = (await getSettings()) as SettingsRecord | null;
+      setCustomReport({
+        imageUri: currentSettings?.image ?? "",
+        phoneNumber: currentSettings?.phoneNumber ?? "",
+        address: currentSettings?.address ?? "",
+        city: currentSettings?.city ?? "",
+        state: currentSettings?.state ?? "",
+        zipCode: currentSettings?.zipCode ?? "",
+        email: currentSettings?.email ?? "",
+      });
+      setSettingsLoadFailed(false);
+      setSettingsReady(true);
+    } catch (error) {
+      console.warn("Could not load report settings for the printable document:", error);
+      setSettingsLoadFailed(true);
+      setSettingsReady(false);
+      Alert.alert(t("errorTitle"), t("reportSettingsSaveFailed"));
+    }
   };
 
   useFocusEffect(
@@ -336,7 +363,19 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
       {
         logo: logoBase64,
         address: customReport.address,
+        city: customReport.city,
+        state: customReport.state,
+        zipCode: customReport.zipCode,
+        email: customReport.email,
         phoneNumber: customReport.phoneNumber,
+        contactLabels: {
+          address: t("Is_Address"),
+          city: t("city", { defaultValue: "City" }),
+          state: t("state", { defaultValue: "State" }),
+          zipCode: t("Is_Zip"),
+          email: t("Is_Email"),
+          phoneNumber: t("Is_Phone"),
+        },
       },
       // Contact text in scripts Helvetica lacks (Turkish ş/ğ, Arabic, Hebrew, Telugu, ...) is drawn
       // by the device's text engine instead of having characters dropped.
@@ -404,6 +443,10 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
   };
 
   const handleGenerate = async (paperSize: PaperSize) => {
+    if (!settingsReady || settingsLoadFailed) {
+      Alert.alert(t("errorTitle"), t("reportSettingsSaveFailed"));
+      return;
+    }
     try {
       const { path: outputPath, warnings } = await buildCustomizedPdf(paperSize);
       await saveOrSharePdf(outputPath);
@@ -458,7 +501,10 @@ const PrintScreen: React.FC<PrintScreenProps> = ({ navigation, route }) => {
           type="intro"
           title="Hs_Download"
           style={styles.downloadButton}
-          onPress={() => setDownloadModal(true)}
+          onPress={() => {
+            if (settingsReady && !settingsLoadFailed) setDownloadModal(true);
+          }}
+          disabled={!settingsReady || settingsLoadFailed}
         />
       </View>
 

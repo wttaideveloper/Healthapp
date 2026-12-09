@@ -35,7 +35,7 @@ const CustomInput: React.FC<InputProps> = ({
   switchValue,
   type = "default"
 }) => {
-  const digitsOnlyField = type === "phone-pad" || type === "number-pad";
+  const digitsOnlyField = type === "number-pad";
   const handleChange = (text: string) => {
     onChangeText?.(digitsOnlyField ? digitsOnly(text) : text);
   };
@@ -74,7 +74,7 @@ const CustomInput: React.FC<InputProps> = ({
             placeholder={placeHolder}
             placeholderTextColor={"#b2b2b2"}
             keyboardType={type}
-            inputMode={digitsOnlyField ? "numeric" : undefined}
+            inputMode={type === "phone-pad" ? "tel" : digitsOnlyField ? "numeric" : undefined}
             onChangeText={handleChange}
             style={[{ padding: 10 }]}
           />

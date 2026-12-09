@@ -126,7 +126,7 @@ const Button: React.FC<ButtonProps> = ({
     return (
 <TouchableOpacity
   onPress={onPress}
-  // disabled={disabled}
+  disabled={disabled}
   activeOpacity={0.8}
   style={[
     {
@@ -167,7 +167,7 @@ const Button: React.FC<ButtonProps> = ({
   }
   else{
     return (
-      <TouchableOpacity onPress={onPress} style={{flex:1}}>
+      <TouchableOpacity onPress={onPress} disabled={disabled} style={{flex:1}}>
         <LinearGradient
           colors={disabled ? ["white", "white"] : ["#0F9AD1", "#2D579D"]}
           start={{ x: 0.5, y: 0 }}
