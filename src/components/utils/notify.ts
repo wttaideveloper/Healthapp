@@ -1,14 +1,13 @@
 import { Alert, Platform } from "react-native";
+import { showWebAlert, showWebConfirm } from "./webDialogs";
 
 /**
- * Show a simple message. React Native Web's Alert.alert is a no-op, so on web fall
- * back to window.alert; otherwise user feedback (success or error) would be silent.
+ * Show a simple message. React Native Web's Alert.alert is a no-op, so web and desktop
+ * use webDialogs.ts; otherwise user feedback (success or error) would be silent.
  */
 export const notify = (title: string, message?: string): void => {
   if (Platform.OS === "web") {
-    if (typeof window !== "undefined" && typeof window.alert === "function") {
-      window.alert(message ? `${title}\n\n${message}` : title);
-    }
+    showWebAlert(message ? `${title}\n\n${message}` : title);
     return;
   }
   Alert.alert(title, message);
@@ -28,8 +27,8 @@ export type ConfirmDialogOptions = {
  *
  * Use this instead of a two-button Alert.alert in any screen that can run on web/Electron:
  * React Native Web's Alert.alert shows nothing and never calls its button handlers, so the
- * action behind the confirmation silently never happened there. Web uses the browser's confirm
- * dialog (Electron renders it as a native dialog); dismissing it counts as cancel everywhere.
+ * action behind the confirmation silently never happened there. Web and desktop use
+ * webDialogs.ts; dismissing the box counts as cancel everywhere.
  */
 export const confirmDialog = ({
   title,
@@ -39,11 +38,7 @@ export const confirmDialog = ({
   destructive,
 }: ConfirmDialogOptions): Promise<boolean> => {
   if (Platform.OS === "web") {
-    return Promise.resolve(
-      typeof window !== "undefined" && typeof window.confirm === "function"
-        ? window.confirm(message ? `${title}\n\n${message}` : title)
-        : false
-    );
+    return showWebConfirm(message ? `${title}\n\n${message}` : title);
   }
   return new Promise((resolve) => {
     Alert.alert(

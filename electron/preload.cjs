@@ -19,10 +19,26 @@ const HISTORY_RECOVERY_MARK_IMPORTED_CHANNEL = "healthage:history-recovery:mark-
 const APP_INFO_CHANNEL = "healthage:app-info:get";
 const BILLING_OPEN_CHANNEL = "healthage:billing:open";
 const UPDATE_LINK_OPEN_CHANNEL = "healthage:update-link:open";
+const DIALOG_SHOW_CHANNEL = "healthage:dialog:show";
 
 // Recovery arguments are reduced to plain strings / an integer before they cross the bridge; the
 // main process validates them again and decides eligibility itself.
 const asString = (value) => (typeof value === "string" ? value : "");
+
+// Windows only: there, closing window.alert / window.confirm leaves the page unable to type (see
+// electron/dialogs.cjs), so the app asks the main process for its message boxes instead. Elsewhere
+// the bridge is absent and the app keeps using the page's own dialogs.
+const showDialog = (kind, message) =>
+  ipcRenderer.invoke(DIALOG_SHOW_CHANNEL, { kind, message: asString(message) });
+const dialogBridge =
+  process.platform === "win32"
+    ? {
+        dialog: {
+          alert: (message) => showDialog("alert", message).then(() => undefined),
+          confirm: (message) => showDialog("confirm", message).then((result) => result?.confirmed === true),
+        },
+      }
+    : {};
 
 // Display text for the Save dialog and the "saved" confirmation. Only these five string fields are
 // forwarded; the main process validates and length-limits them again.
@@ -58,6 +74,7 @@ const toDownloadPayload = (input) => ({
 });
 
 contextBridge.exposeInMainWorld("healthAgeDesktop", {
+  ...dialogBridge,
   reportPdf: {
     save: (input) => ipcRenderer.invoke(REPORT_PDF_SAVE_CHANNEL, toPayload(input)),
     share: (input) => ipcRenderer.invoke(REPORT_PDF_SHARE_CHANNEL, toPayload(input)),

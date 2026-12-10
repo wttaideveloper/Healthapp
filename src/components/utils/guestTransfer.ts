@@ -7,9 +7,8 @@
 // all-or-nothing, never duplicates or overwrites, and refuses if the signed-in account is not the
 // one asking.
 
-import { Alert, Platform } from "react-native";
 import { getCurrentOwnerId, GUEST_OWNER_ID, isReportStorageError } from "./historyStorage";
-import { notify } from "./notify";
+import { confirmDialog, notify } from "./notify";
 import { getGuestHistorySummary, transferGuestHistoryToAccount } from "./reportService";
 
 // The `t` function of react-i18next. `any` options keep i18next's own (very wide) option type
@@ -25,33 +24,6 @@ export type GuestTransferOutcome =
   | { status: "moved"; reports: number; groups: number }
   /** The move failed. Nothing changed: the guest history is still on this device, unmoved. */
   | { status: "failed"; reason: "not-allowed" | "other" };
-
-/** Two-button confirmation that works on native (Alert) and web/Electron (window.confirm). */
-const confirmMove = (
-  title: string,
-  message: string,
-  confirmLabel: string,
-  cancelLabel: string
-): Promise<boolean> => {
-  if (Platform.OS === "web") {
-    return Promise.resolve(
-      typeof window !== "undefined" && typeof window.confirm === "function"
-        ? window.confirm(`${title}\n\n${message}`)
-        : false
-    );
-  }
-  return new Promise((resolve) => {
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: cancelLabel, style: "cancel", onPress: () => resolve(false) },
-        { text: confirmLabel, onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) }
-    );
-  });
-};
 
 /** Tells the person what happened. Says nothing when nothing was asked or they said "not now". */
 export const notifyGuestTransferOutcome = (t: Translate, outcome: GuestTransferOutcome): void => {
@@ -102,16 +74,16 @@ export const offerGuestTransfer = async (t: Translate): Promise<GuestTransferOut
   const movable = await getMovableGuestHistory();
   if (!movable) return { status: "none" };
 
-  const confirmed = await confirmMove(
-    t("guestTransferTitle", { defaultValue: "Move your reports to your account?" }),
-    t("guestTransferMessage", {
+  const confirmed = await confirmDialog({
+    title: t("guestTransferTitle", { defaultValue: "Move your reports to your account?" }),
+    message: t("guestTransferMessage", {
       number: movable.reports,
       defaultValue:
         "You created {{number}} report(s) on this device before signing in. Move them to the account you are signed in with? Their groups move too. Afterwards they appear only when you are signed in to this account.",
     }),
-    t("guestTransferConfirm", { defaultValue: "Move to my account" }),
-    t("historyOfferNotNow", { defaultValue: "Not now" })
-  );
+    confirmText: t("guestTransferConfirm", { defaultValue: "Move to my account" }),
+    cancelText: t("historyOfferNotNow", { defaultValue: "Not now" }),
+  });
   if (!confirmed) return { status: "declined" };
 
   try {

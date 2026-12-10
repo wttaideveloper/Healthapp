@@ -160,10 +160,10 @@ const scenarios = {
  * A signed-in browser whose API is played by this script (the app must be built with EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:9):
  * it answers every report mutation as the real service does and records each `report.create` it is asked to make.
  */
-async function openSignedIn(browser, server, shell, email) {
+async function openSignedIn(browser, server, shell, email, { premium = false } = {}) {
   const phone = shell === "phone";
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 900 }, hasTouch: phone, isMobile: phone });
-  const user = { id: `id-${email}`, email, name: email.split("@")[0], isEmailVerified: true, emailVerified: true, hasAccess: false };
+  const user = { id: `id-${email}`, email, name: email.split("@")[0], isEmailVerified: true, emailVerified: true, hasAccess: premium };
   const seed = { language: "en", onboarding_completed: "true", auth_state: JSON.stringify({ user, accessToken: `token.for.${email}` }) };
   // Only a fresh profile is seeded, so a later change to the stored account (below) is not undone by a reload or a new tab.
   await context.addInitScript((entries) => {
@@ -171,7 +171,8 @@ async function openSignedIn(browser, server, shell, email) {
       for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
     }
   }, seed);
-  const api = { creates: [], updates: [], other: [] };
+  const api = { creates: [], updates: [], other: [], rejected: [] };
+  const deleted = new Set(); // the service keeps a deleted report's id for good
   const origin = new URL(server.url).origin;
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
   let sequence = 0;
@@ -185,9 +186,16 @@ async function openSignedIn(browser, server, shell, email) {
     const apiPath = url.pathname.replace(/^\/api\/v1/, "");
     if (apiPath === "/auth/me") return reply(200, { user });
     if (apiPath.startsWith("/report-sync/changes")) return reply(200, { changes: [], nextCursor: "0", hasMore: false });
-    if (apiPath.startsWith("/entitlements")) return reply(200, { hasAccess: false });
+    if (apiPath.startsWith("/entitlements")) {
+      return reply(200, premium
+        ? { hasAccess: true, source: "individual_stripe", providerStatus: "active", autoRenewing: true, expiresAt: "2099-01-01T00:00:00.000Z" }
+        : { hasAccess: false });
+    }
     if (apiPath === "/report-sync/mutations") {
       const { mutations = [] } = JSON.parse(request.postData() || "{}");
+      const reused = mutations.find((mutation) => mutation.type === "report.create" && deleted.has(mutation.id));
+      if (reused) { api.rejected.push(reused.id); return reply(409, { error: { code: "CONFLICT", message: "Report id already exists" } }); }
+      for (const mutation of mutations) if (mutation.type === "report.delete") deleted.add(mutation.id);
       for (const mutation of mutations) (mutation.type === "report.create" ? api.creates : mutation.type === "report.update" ? api.updates : api.other).push(mutation.id ?? mutation.type);
       return reply(200, { results: mutations.map((mutation) => ({
         mutationId: mutation.mutationId, type: mutation.type, entityId: mutation.id ?? mutation.reportId, version: 1,
@@ -253,6 +261,43 @@ const signedInScenarios = {
       await showReport(second);
       await expectCount(second, problems, "after the second account returned to its interests", 2);
       if (api.creates.length !== 2) problems.push(`the API was asked to create ${api.creates.length} reports, expected 2`);
+    } finally { await context.close(); }
+  },
+
+  // A deleted report keeps its id on the server for good. Deleting the assessment's report in History and then running the
+  // Interests step again makes a NEW report under a new id (the mock answers 409 to a create that reuses a deleted id).
+  async deletingTheReportThenReturningMakesANewReport(_guestPage, { browser, server, shell, problems }) {
+    const { page, context, api } = await openSignedIn(browser, server, shell, "pro@example.test", { premium: true });
+    try {
+      await reachInterestsName(page);
+      await showReport(page);
+      await h.settle(page, 2500);
+      const first = (await storedReports(page))?.[0]?.id;
+      if (!first || api.creates.length !== 1) problems.push(`before deleting: ${api.creates.length} create request(s), stored ${first}`);
+
+      await h.tap(page, "History"); await h.settle(page, 2500);
+      await h.tap(page, "Select"); await h.settle(page, 800);
+      await h.tap(page, "Priya Raman"); await h.settle(page, 800);
+      await h.tap(page, "Delete"); await h.settle(page, 1000); // the toolbar button, then the confirmation
+      await h.tap(page, "Delete"); await h.settle(page, 2500);
+      await expectCount(page, problems, "after deleting the report", 0);
+
+      // Back to the report of the same assessment, then to its interests, and run it again.
+      await page.goBack(); await h.settle(page, 2000);
+      if (!(await onReport(page))) { problems.push(`browser Back from History did not return to the report (${h.screen(page)})`); return; }
+      await backToInterestsAndShowAgain(page);
+      await showReport(page);
+      await h.settle(page, 3500);
+      if (!(await onReport(page))) problems.push(`running the assessment again after deleting its report did not open a report (${h.screen(page)})`);
+      const stored = (await storedReports(page)) || [];
+      if (stored.length !== 1) problems.push(`expected the one new report, found ${stored.length}`);
+      else if (stored[0].id === first) problems.push("the new report reuses the id of the deleted one");
+      if (api.creates.length !== 2 || new Set(api.creates).size !== 2) problems.push(`expected two different create requests, saw [${api.creates.join(", ")}]`);
+      if (api.rejected.length) problems.push(`the service refused ${api.rejected.length} create request(s) as a reused id: ${api.rejected.join(", ")}`);
+      // And returning again still adds nothing.
+      await backToInterestsAndShowAgain(page);
+      await showReport(page);
+      await expectCount(page, problems, "after returning once more", 1);
     } finally { await context.close(); }
   },
 };

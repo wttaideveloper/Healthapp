@@ -8,6 +8,7 @@ const { registerHistoryRecoveryIpc } = historyRecovery;
 const { registerAppInfoIpc } = require("./appInfo.cjs");
 const { registerBillingIpc } = require("./billing.cjs");
 const { registerUpdateLinkIpc } = require("./updateLink.cjs");
+const { registerDialogIpc } = require("./dialogs.cjs");
 const { resolveDistFile, isAppRoute } = require("./staticPaths.cjs");
 const {
   SECURITY_HEADERS,
@@ -464,6 +465,11 @@ if (!hasSingleInstanceLock) {
     });
     // Opens a validated HTTPS update page and returns an explicit success or failure result.
     registerUpdateLinkIpc({
+      getMainWindow: () => activeWindow,
+      getAppOrigin: () => appOrigin
+    });
+    // The app's alert / confirm boxes. window.alert breaks typing on Windows (see dialogs.cjs).
+    registerDialogIpc({
       getMainWindow: () => activeWindow,
       getAppOrigin: () => appOrigin
     });
