@@ -6,9 +6,13 @@ import { useTranslation } from "react-i18next";
 
 import { useAuth } from "../context/authContext";
 import { useUpdateCheck } from "../context/updateCheckContext";
+import DesktopUpdatePanel from "./DesktopUpdatePanel";
 import { openAppUpdate } from "./utils/appUpdateActions";
+import { getDesktopNoticeKey, isDesktopUpdateOffered } from "./utils/desktopUpdateCore";
+import { dismissDesktopNotice } from "./utils/desktopUpdater";
 import { useDirection } from "./utils/rtl";
 import { getNoticeKind, isAnnouncementForEveryone, isBlockingUpdate, shouldShowUpdateNotice } from "./utils/updateCheckCore";
+import { useDesktopUpdate } from "./utils/useDesktopUpdate";
 
 /**
  * The app update notice. Mounted once (App.tsx, inside AuthProvider), so there is never more than one.
@@ -28,6 +32,9 @@ import { getNoticeKind, isAnnouncementForEveryone, isBlockingUpdate, shouldShowU
  * A required update that comes only from the backend's configuration is explained more firmly but can
  * be postponed. The one exception is a MANDATORY announcement an administrator published: that is
  * MandatoryUpdateGate's full screen (see isBlockingUpdate), and this notice stays out of its way.
+ *
+ * In the macOS desktop app, an update the app can install itself takes this card's place, with
+ * download progress and "Install and Restart" (DesktopUpdatePanel).
  */
 const UpdateNotice: React.FC = () => {
   const { t } = useTranslation();
@@ -37,9 +44,27 @@ const UpdateNotice: React.FC = () => {
   const { result, lastAttemptFailed, dismissedNoticeKeys, dismissUpdateNotice, rememberedDismissals, closeUpdateNotice } =
     useUpdateCheck();
   const [opening, setOpening] = React.useState(false);
+  const desktop = useDesktopUpdate();
 
   // Unknown until the stored session has been looked at; then an account id, or null when nobody is signed in.
   const userId = isHydrated ? (user?.id ?? null) : undefined;
+
+  if (isDesktopUpdateOffered(desktop.state)) {
+    // Held by the full-screen "Update required" instead.
+    if (isBlockingUpdate(result, lastAttemptFailed)) return null;
+    const key = getDesktopNoticeKey(desktop.state);
+    if (key && !desktop.dismissedKeys.has(key)) {
+      return (
+        <View style={[styles.host, { bottom: insets.bottom + 16 }]}>
+          <View style={styles.card} accessibilityRole="alert">
+            <DesktopUpdatePanel state={desktop.state} onLater={dismissDesktopNotice} showManualDownload />
+          </View>
+        </View>
+      );
+    }
+    // Postponed: the server's notice about the same update must not take its place.
+    if (getNoticeKind(result) === "update") return null;
+  }
 
   if (!shouldShowUpdateNotice(result, dismissedNoticeKeys, { dismissals: rememberedDismissals, userId })) return null;
   // Held by the full-screen "Update required" instead.

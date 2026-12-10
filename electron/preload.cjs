@@ -40,6 +40,28 @@ const dialogBridge =
       }
     : {};
 
+// macOS only: in-app updates (see electron/updaterIpc.cjs). Five fixed requests that take no
+// arguments, and a listener for state changes that receives the state only, never the IPC event.
+const UPDATER_STATE_CHANNEL = "healthage:updater:state";
+const updaterBridge =
+  process.platform === "darwin"
+    ? {
+        updater: {
+          getState: () => ipcRenderer.invoke("healthage:updater:get-state"),
+          check: () => ipcRenderer.invoke("healthage:updater:check"),
+          download: () => ipcRenderer.invoke("healthage:updater:download"),
+          cancel: () => ipcRenderer.invoke("healthage:updater:cancel"),
+          install: () => ipcRenderer.invoke("healthage:updater:install"),
+          onState: (listener) => {
+            if (typeof listener !== "function") return () => undefined;
+            const forward = (_event, state) => listener(state);
+            ipcRenderer.on(UPDATER_STATE_CHANNEL, forward);
+            return () => ipcRenderer.removeListener(UPDATER_STATE_CHANNEL, forward);
+          },
+        },
+      }
+    : {};
+
 // Display text for the Save dialog and the "saved" confirmation. Only these five string fields are
 // forwarded; the main process validates and length-limits them again.
 const toLabels = (labels) =>
@@ -75,6 +97,7 @@ const toDownloadPayload = (input) => ({
 
 contextBridge.exposeInMainWorld("healthAgeDesktop", {
   ...dialogBridge,
+  ...updaterBridge,
   reportPdf: {
     save: (input) => ipcRenderer.invoke(REPORT_PDF_SAVE_CHANNEL, toPayload(input)),
     share: (input) => ipcRenderer.invoke(REPORT_PDF_SHARE_CHANNEL, toPayload(input)),

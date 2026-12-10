@@ -50,6 +50,10 @@ npm ci
 
 ## Architecture-specific DMGs
 
+> **For a release that installed apps should update to automatically, follow
+> [MACOS_AUTO_UPDATE.md](MACOS_AUTO_UPDATE.md) instead** (`npm run dist:mac:release`). The commands
+> below build a single DMG, which cannot be published as an update.
+
 With the signing and notarization prerequisites in place, run one command per architecture:
 
 ```bash

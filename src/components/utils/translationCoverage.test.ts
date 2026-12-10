@@ -51,11 +51,12 @@ export function translationKeys(text: string): Record<string, Set<string>> {
 // translation against 13 allowed). The History redesign then added 48 English-only texts (every key starting with "history").
 // They are not machine-translated on purpose: each needs a speaker of that language to write or review it, and until then every
 // other language shows the English text (fallbackLng is "en"), which is safe. Translating them is open work; the numbers go down then.
+// 2026-12-10: +17 for the macOS in-app update texts, English-only for the same reason.
 const MISSING: Record<string, number> = {
-  it: 269, pap: 263,
-  ar: 63,
-  bn: 64, da: 64, de: 64, es: 64, fa: 64, fr: 64, he: 64, hi: 64, id: 64, ja: 64, ko: 64, mg: 64,
-  pa: 64, pt: 64, ru: 64, ta: 64, te: 64, tr: 64, ur: 64, vi: 64, zh: 64,
+  it: 286, pap: 280,
+  ar: 80,
+  bn: 81, da: 81, de: 81, es: 81, fa: 81, fr: 81, he: 81, hi: 81, id: 81, ja: 81, ko: 81, mg: 81,
+  pa: 81, pt: 81, ru: 81, ta: 81, te: 81, tr: 81, ur: 81, vi: 81, zh: 81,
 };
 
 test("every language still has the English keys it had, and no language falls further behind", () => {

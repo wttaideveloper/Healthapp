@@ -9,6 +9,7 @@ const { registerAppInfoIpc } = require("./appInfo.cjs");
 const { registerBillingIpc } = require("./billing.cjs");
 const { registerUpdateLinkIpc } = require("./updateLink.cjs");
 const { registerDialogIpc } = require("./dialogs.cjs");
+const { registerUpdaterIpc } = require("./updaterIpc.cjs");
 const { resolveDistFile, isAppRoute } = require("./staticPaths.cjs");
 const {
   SECURITY_HEADERS,
@@ -470,6 +471,11 @@ if (!hasSingleInstanceLock) {
     });
     // The app's alert / confirm boxes. window.alert breaks typing on Windows (see dialogs.cjs).
     registerDialogIpc({
+      getMainWindow: () => activeWindow,
+      getAppOrigin: () => appOrigin
+    });
+    // In-app updates for the macOS download (does nothing on other platforms; see updaterIpc.cjs).
+    registerUpdaterIpc({
       getMainWindow: () => activeWindow,
       getAppOrigin: () => appOrigin
     });

@@ -7,7 +7,7 @@
   "main": "index.ts",
   "scripts": {
     "check:sensitive": "node scripts/check-sensitive-files.cjs",
-    "test": "node --test src/components/utils/csvGenerator.test.ts src/components/utils/pdfBranding.test.ts src/components/utils/usageLimitCore.test.ts src/components/premiumCopy.test.ts src/components/utils/navigationBack.test.ts src/navigation/linking.test.ts src/components/utils/appVersionCompare.test.ts src/components/utils/updateCheckCore.test.ts src/components/utils/announceToAll.test.ts src/components/mandatoryUpdateGate.test.ts src/components/utils/mandatoryUpdateJourney.test.ts src/navigation/shellRoutes.test.ts src/components/utils/purchaseAuth.test.ts src/components/utils/purchaseConfirmation.test.ts src/components/utils/reportHtml.test.ts src/components/utils/reportPdfShared.test.ts src/components/utils/assessmentRanges.test.ts src/components/utils/waistCircumferenceResume.test.ts src/components/utils/weightCategory.test.ts src/components/utils/subscriptionPricingCore.test.ts src/components/utils/reportSyncPolicy.test.ts src/components/utils/apiAuth.test.ts src/components/utils/interestResume.test.ts src/components/utils/wheelIntent.test.ts src/components/utils/genderLabel.test.ts src/components/utils/screenText.test.ts src/components/utils/translationCoverage.test.ts src/components/utils/measurementInput.test.ts src/components/utils/assessmentSelection.test.ts src/components/utils/assessmentRestore.test.ts src/components/utils/assessmentSession.test.ts src/components/utils/logPrivacy.test.ts src/components/utils/glucoseStatus.test.ts src/components/utils/bmiCalculation.test.ts src/components/utils/reportMeasurements.test.ts src/navigation/sessionRestore.test.ts src/components/utils/globalErrors.test.ts src/components/utils/apiSessionEnd.test.ts src/components/utils/webDialogs.test.ts electron/billing.test.cjs electron/reportPdf.test.cjs electron/dialogs.test.cjs scripts/check-sensitive-files.test.cjs",
+    "test": "node --test src/components/utils/csvGenerator.test.ts src/components/utils/pdfBranding.test.ts src/components/utils/usageLimitCore.test.ts src/components/premiumCopy.test.ts src/components/utils/navigationBack.test.ts src/navigation/linking.test.ts src/components/utils/appVersionCompare.test.ts src/components/utils/updateCheckCore.test.ts src/components/utils/announceToAll.test.ts src/components/mandatoryUpdateGate.test.ts src/components/utils/mandatoryUpdateJourney.test.ts src/navigation/shellRoutes.test.ts src/components/utils/purchaseAuth.test.ts src/components/utils/purchaseConfirmation.test.ts src/components/utils/reportHtml.test.ts src/components/utils/reportPdfShared.test.ts src/components/utils/assessmentRanges.test.ts src/components/utils/waistCircumferenceResume.test.ts src/components/utils/weightCategory.test.ts src/components/utils/subscriptionPricingCore.test.ts src/components/utils/reportSyncPolicy.test.ts src/components/utils/apiAuth.test.ts src/components/utils/interestResume.test.ts src/components/utils/wheelIntent.test.ts src/components/utils/genderLabel.test.ts src/components/utils/screenText.test.ts src/components/utils/translationCoverage.test.ts src/components/utils/measurementInput.test.ts src/components/utils/assessmentSelection.test.ts src/components/utils/assessmentRestore.test.ts src/components/utils/assessmentSession.test.ts src/components/utils/logPrivacy.test.ts src/components/utils/glucoseStatus.test.ts src/components/utils/bmiCalculation.test.ts src/components/utils/reportMeasurements.test.ts src/navigation/sessionRestore.test.ts src/components/utils/globalErrors.test.ts src/components/utils/apiSessionEnd.test.ts src/components/utils/webDialogs.test.ts electron/billing.test.cjs electron/reportPdf.test.cjs electron/dialogs.test.cjs electron/updaterService.test.cjs electron/updaterSecurity.test.cjs scripts/check-sensitive-files.test.cjs scripts/mac-update-release.test.cjs src/components/utils/desktopUpdateCore.test.ts",
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -17,6 +17,7 @@
     "electron:preview": "npm run build:web && electron electron/main.cjs",
     "generate:appx-assets": "node scripts/generate-appx-assets.js",
     "stage:electron-deps": "node scripts/stage-electron-runtime-deps.cjs",
+    "stage:electron-deps:mac": "node scripts/stage-electron-runtime-deps.cjs --with-updater",
     "dist:win:dir": "npm run stage:electron-deps && npm run generate:appx-assets && npm run build:web && electron-builder --win dir --x64",
     "verify:dist:win": "node scripts/verify-electron-package.cjs",
     "dist:win": "npm run stage:electron-deps && npm run generate:appx-assets && npm run build:web && electron-builder --win nsis --x64",
@@ -24,8 +25,11 @@
     "dist:win:store": "npm run stage:electron-deps && npm run generate:appx-assets && npm run build:web && electron-builder --win appx --x64",
     "dist:win:store:arm64": "npm run stage:electron-deps && npm run generate:appx-assets && npm run build:web && electron-builder --win appx --arm64",
     "dist:win:all": "npm run stage:electron-deps && npm run generate:appx-assets && npm run build:web && electron-builder --win nsis appx --x64",
-    "dist:mac:arm64": "npm run stage:electron-deps && node scripts/assert-production-api.cjs && npm run build:web && electron-builder --mac dmg --arm64",
-    "dist:mac:x64": "npm run stage:electron-deps && node scripts/assert-production-api.cjs && npm run build:web && electron-builder --mac dmg --x64"
+    "dist:mac:arm64": "npm run stage:electron-deps:mac && node scripts/assert-production-api.cjs && npm run build:web && electron-builder --mac dmg --arm64 --publish never",
+    "dist:mac:x64": "npm run stage:electron-deps:mac && node scripts/assert-production-api.cjs && npm run build:web && electron-builder --mac dmg --x64 --publish never",
+    "dist:mac:release": "npm run stage:electron-deps:mac && node scripts/assert-production-api.cjs && npm run build:web && electron-builder --mac dmg zip --arm64 --x64 --publish never --config.directories.output=release-mac",
+    "release:mac:feed": "node scripts/prepare-mac-update-feed.cjs release-mac",
+    "dist:mac:update-test": "npm run stage:electron-deps:mac && npm run build:web && node scripts/build-mac-update-test.cjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~5.0.5",
@@ -38,6 +42,7 @@
     "@react-navigation/stack": "^7.1.2",
     "autoprefixer": "^10.4.21",
     "docx": "^9.3.0",
+    "electron-updater": "^6.8.11",
     "expo": "~53.0.27",
     "expo-application": "~6.1.5",
     "expo-build-properties": "~0.14.8",
@@ -121,14 +126,27 @@
     "mac": {
       "category": "public.app-category.healthcare-fitness",
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
+      "artifactName": "Health-Age-${version}-${arch}.${ext}",
+      "publish": [
+        {
+          "provider": "generic",
+          "url": "https://healthage.healthexporesources.com/download/updates/mac/",
+          "channel": "latest"
+        }
+      ],
+      "forceCodeSigning": true,
       "icon": "build/icon.icns",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "notarize": true
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
     "win": {
       "icon": "build/icon.ico",
@@ -160,6 +178,7 @@
         "exclude": [
           "autoprefixer",
           "docx",
+          "electron-updater",
           "html-to-docx",
           "pdf-lib",
           "postcss-cli",

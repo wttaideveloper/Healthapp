@@ -4,9 +4,13 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useTranslation } from "react-i18next";
 
 import { useUpdateCheck } from "../context/updateCheckContext";
+import DesktopUpdatePanel from "./DesktopUpdatePanel";
 import { openAppUpdate, openLatestMacVersionDownloadPage } from "./utils/appUpdateActions";
+import { getDesktopNoticeKey, isDesktopUpdateOffered } from "./utils/desktopUpdateCore";
+import { checkDesktopUpdate, dismissDesktopNotice } from "./utils/desktopUpdater";
 import { useDirection } from "./utils/rtl";
 import { getUpdateNoticeKey } from "./utils/updateCheckCore";
+import { useDesktopUpdate } from "./utils/useDesktopUpdate";
 
 type ManualCheckState = "idle" | "checking" | "up-to-date" | "info-unavailable" | "failed";
 
@@ -14,11 +18,15 @@ type ManualCheckState = "idle" | "checking" | "up-to-date" | "info-unavailable" 
  * "App version" section of the About screen: the installed version, "Check for Updates" (the same
  * update check, run now), and what it found. When an update is known (from this button or from the
  * automatic check) it is shown here with "Update Now", so it can still be found after "Later".
+ *
+ * In the macOS desktop app the button also asks the in-app updater, and an update it can install
+ * is shown with its progress and "Install and Restart".
  */
 const AppUpdateSection: React.FC = () => {
   const { t } = useTranslation();
   const { textAlign } = useDirection();
   const { result, checkNow, dismissUpdateNotice } = useUpdateCheck();
+  const desktop = useDesktopUpdate();
   const [manualState, setManualState] = React.useState<ManualCheckState>("idle");
   const [opening, setOpening] = React.useState(false);
   const [openingDownloadPage, setOpeningDownloadPage] = React.useState(false);
@@ -34,10 +42,16 @@ const AppUpdateSection: React.FC = () => {
   const onCheck = async () => {
     if (manualState === "checking") return;
     setManualState("checking");
-    const snapshot = await checkNow(); // never rejects
+    // Neither rejects. The second is null everywhere but the macOS desktop app.
+    const [snapshot, inApp] = await Promise.all([checkNow(), checkDesktopUpdate()]);
     if (!mountedRef.current) return;
 
     const checked = snapshot.result;
+    // On macOS the in-app updater has the last word, unless only the server knows of an update.
+    if (inApp && (isDesktopUpdateOffered(inApp) || !checked?.updateAvailable)) {
+      setManualState(inApp.status === "up-to-date" ? "up-to-date" : inApp.status === "error" ? "failed" : "idle");
+      return;
+    }
     if (snapshot.lastAttemptFailed || !checked || checked.status === "unavailable") {
       setManualState("failed");
       return;
@@ -73,8 +87,14 @@ const AppUpdateSection: React.FC = () => {
   };
 
   const updateKey = manualState !== "failed" ? getUpdateNoticeKey(result) : null;
-  const update = updateKey ? result : null;
-  const checking = manualState === "checking";
+  const desktopOffer = isDesktopUpdateOffered(desktop.state) ? desktop.state : null;
+  const desktopKey = getDesktopNoticeKey(desktop.state);
+  // One "Update Now", not two: the in-app update replaces the server's box.
+  const update = updateKey && !desktopOffer ? result : null;
+  const checking = manualState === "checking" || desktop.state?.status === "checking";
+  // No second check while an update is downloading, waiting to be installed or installing.
+  const updating = ["downloading", "downloaded", "installing"].includes(desktop.state?.status ?? "");
+  const currentVersion = result?.currentVersion ?? desktop.state?.currentVersion;
 
   // The update is shown in this section, so the floating notice does not repeat it on top (and,
   // having been seen here, it is not shown again this session).
@@ -82,12 +102,24 @@ const AppUpdateSection: React.FC = () => {
     if (updateKey) dismissUpdateNotice(result);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [updateKey, dismissUpdateNotice]);
+  React.useEffect(() => {
+    if (desktopKey) dismissDesktopNotice();
+  }, [desktopKey]);
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>{t("appUpdateSectionTitle")}</Text>
-      {result?.currentVersion ? (
-        <Text style={styles.version}>{t("appUpdateCurrentVersion", { version: result.currentVersion })}</Text>
+      {currentVersion ? (
+        <Text style={styles.version}>{t("appUpdateCurrentVersion", { version: currentVersion })}</Text>
+      ) : null}
+
+      {desktopOffer ? (
+        <View style={styles.updateBox}>
+          <DesktopUpdatePanel
+            state={desktopOffer}
+            releaseNotes={result?.latestVersion === desktopOffer.latestVersion ? result?.releaseNotes : null}
+          />
+        </View>
       ) : null}
 
       {update ? (
@@ -131,7 +163,7 @@ const AppUpdateSection: React.FC = () => {
         </View>
       ) : null}
 
-      {manualState === "up-to-date" && !update ? (
+      {manualState === "up-to-date" && !update && !desktopOffer ? (
         <Text style={[styles.status, styles.statusOk]} accessibilityLiveRegion="polite">
           {t("appUpdateUpToDate")}
         </Text>
@@ -149,11 +181,11 @@ const AppUpdateSection: React.FC = () => {
 
       <TouchableOpacity
         onPress={onCheck}
-        disabled={checking}
+        disabled={checking || updating}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityState={{ busy: checking, disabled: checking }}
-        style={[styles.checkBtn, checking && styles.checkBtnBusy]}
+        accessibilityState={{ busy: checking, disabled: checking || updating }}
+        style={[styles.checkBtn, (checking || updating) && styles.checkBtnBusy]}
       >
         {checking ? (
           <View style={styles.checkingRow}>

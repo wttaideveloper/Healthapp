@@ -1,7 +1,8 @@
-// Update actions for About and update notices. Never downloads or installs anything: they only
-// send the person to a store or the official download page.
+// Update actions for About and update notices. They send the person to a store or the official
+// download page; only the macOS desktop app can fetch the update itself (desktopUpdater.ts).
 import { Linking, Platform } from "react-native";
 
+import { startDesktopUpdate } from "./desktopUpdater";
 import { notify } from "./notify";
 import { isOfficialStoreUrl, isSafeUpdateUrl } from "./updateCheckCore";
 import type { UpdateCheckResult } from "./updateCheckTypes";
@@ -60,6 +61,8 @@ export const openLatestMacVersionDownloadPage = (t: Translate): Promise<boolean>
 
 /**
  * - Web app: reloads the page, which loads the newest deployed version.
+ * - macOS desktop app: starts the in-app download. If the in-app updater has nothing to offer, it
+ *   continues as below.
  * - Everywhere else (Android, iOS, the desktop app): opens the update link through the restricted
  *   Electron bridge or React Native Linking. iOS and Android are limited to their official store.
  * - No usable link or an opening failure: displays a clear message.
@@ -71,6 +74,8 @@ export const openAppUpdate = async (result: UpdateCheckResult | null, t: Transla
     window.location.reload();
     return true;
   }
+
+  if (result?.platform === "macos" && (await startDesktopUpdate())) return true;
 
   const url = result?.updateUrl;
   if (!isOfficialStoreUrl(result?.platform ?? null, url)) {

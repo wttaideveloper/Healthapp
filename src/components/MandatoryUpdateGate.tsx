@@ -5,8 +5,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 
 import { useUpdateCheck } from "../context/updateCheckContext";
+import DesktopUpdatePanel from "./DesktopUpdatePanel";
 import { openAppUpdate } from "./utils/appUpdateActions";
+import { isDesktopUpdateUnderWay } from "./utils/desktopUpdateCore";
 import { useDirection } from "./utils/rtl";
+import { useDesktopUpdate } from "./utils/useDesktopUpdate";
 import { acknowledgeAnnouncement, loadAcknowledgedAnnouncements } from "./utils/updateConfirmationStorage";
 import { addAcknowledged, confirmationFor, isBlockingUpdate, type UpdateConfirmation } from "./utils/updateCheckCore";
 import { afterStoreOpened, idleTracker, onAppStateChange, type ReturnTracker } from "./utils/updateReturnTracker";
@@ -39,6 +42,9 @@ const MandatoryUpdateGate: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { textAlign } = useDirection();
   const { result, lastAttemptFailed, isChecking, checkNow } = useUpdateCheck();
+  // macOS desktop app: once "Update Now" has started a download here, this screen shows its progress.
+  const desktop = useDesktopUpdate();
+  const inApp = isDesktopUpdateUnderWay(desktop.state) ? desktop.state : null;
 
   // The required update that is holding the app, kept so the screen stays while a recheck runs or fails.
   const [held, setHeld] = React.useState<UpdateCheckResult | null>(null);
@@ -213,7 +219,7 @@ const MandatoryUpdateGate: React.FC = () => {
               </View>
             ) : null}
 
-            {stillOutdated && view === "blocking" ? (
+            {stillOutdated && view === "blocking" && !inApp ? (
               <Text style={[styles.warning, textAlign]} accessibilityLiveRegion="polite">
                 {t("appUpdateStillOutdated")}
               </Text>
@@ -228,18 +234,24 @@ const MandatoryUpdateGate: React.FC = () => {
 
             {view === "blocking" ? (
               <>
-                <TouchableOpacity
-                  onPress={onUpdateNow}
-                  disabled={opening || verifying}
-                  activeOpacity={0.85}
-                  accessibilityRole="button"
-                  accessibilityState={{ busy: opening, disabled: opening || verifying }}
-                  style={styles.primaryWrapper}
-                >
-                  <LinearGradient colors={["#0F9AD1", "#2D579D"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.primaryGradient}>
-                    {opening ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.primaryText}>{t("appUpdateNow")}</Text>}
-                  </LinearGradient>
-                </TouchableOpacity>
+                {inApp ? (
+                  <View style={styles.inApp}>
+                    <DesktopUpdatePanel state={inApp} showManualDownload compact />
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    onPress={onUpdateNow}
+                    disabled={opening || verifying}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityState={{ busy: opening, disabled: opening || verifying }}
+                    style={styles.primaryWrapper}
+                  >
+                    <LinearGradient colors={["#0F9AD1", "#2D579D"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.primaryGradient}>
+                      {opening ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.primaryText}>{t("appUpdateNow")}</Text>}
+                    </LinearGradient>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity
                   onPress={onTryAgain}
                   disabled={busy}
@@ -390,6 +402,9 @@ const styles = StyleSheet.create({
   verifyingText: {
     fontSize: 13,
     color: "#475467",
+  },
+  inApp: {
+    marginTop: 14,
   },
   primaryWrapper: {
     marginTop: 20,
